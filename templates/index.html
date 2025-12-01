@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Travel Location Extractor</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+        
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.2);
+            padding: 40px;
+        }
+        
+        h1 {
+            color: #333;
+            margin-bottom: 10px;
+            font-size: 2em;
+        }
+        
+        .subtitle {
+            color: #666;
+            margin-bottom: 30px;
+            font-size: 0.95em;
+        }
+        
+        .form-group {
+            margin-bottom: 20px;
+        }
+        
+        label {
+            display: block;
+            margin-bottom: 8px;
+            color: #444;
+            font-weight: 500;
+        }
+        
+        .checkbox-group {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 20px;
+            padding: 12px;
+            background: #f5f5f5;
+            border-radius: 8px;
+        }
+        
+        .checkbox-group input[type="checkbox"] {
+            width: 18px;
+            height: 18px;
+            cursor: pointer;
+        }
+        
+        .checkbox-group label {
+            margin: 0;
+            cursor: pointer;
+            font-weight: normal;
+        }
+        
+        textarea {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #ddd;
+            border-radius: 8px;
+            font-family: monospace;
+            font-size: 14px;
+            resize: vertical;
+            transition: border-color 0.3s;
+        }
+        
+        textarea:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+        
+        .btn {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            padding: 14px 32px;
+            border-radius: 8px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+            width: 100%;
+        }
+        
+        .btn:hover:not(:disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(102, 126, 234, 0.4);
+        }
+        
+        .btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+        
+        .status {
+            margin-top: 20px;
+            padding: 15px;
+            border-radius: 8px;
+            display: none;
+        }
+        
+        .status.info {
+            background: #e3f2fd;
+            color: #1565c0;
+            border-left: 4px solid #1565c0;
+        }
+        
+        .status.success {
+            background: #e8f5e9;
+            color: #2e7d32;
+            border-left: 4px solid #2e7d32;
+        }
+        
+        .status.error {
+            background: #ffebee;
+            color: #c62828;
+            border-left: 4px solid #c62828;
+        }
+        
+        .actions {
+            margin-top: 20px;
+            display: none;
+            gap: 10px;
+        }
+        
+        .actions.show {
+            display: flex;
+        }
+        
+        .btn-secondary {
+            background: #4caf50;
+            flex: 1;
+        }
+        
+        .btn-secondary:hover {
+            background: #45a049;
+        }
+        
+        .btn-tertiary {
+            background: #2196f3;
+            flex: 1;
+        }
+        
+        .btn-tertiary:hover {
+            background: #0b7dda;
+        }
+        
+        .filter-section {
+            margin-top: 20px;
+            padding: 20px;
+            background: #f5f5f5;
+            border-radius: 8px;
+            display: none;
+        }
+        
+        .filter-section.show {
+            display: block;
+        }
+        
+        .filter-title {
+            font-weight: 600;
+            margin-bottom: 10px;
+            color: #333;
+        }
+        
+        .month-filters {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 15px;
+        }
+        
+        .month-tag {
+            padding: 6px 12px;
+            background: white;
+            border: 2px solid #ddd;
+            border-radius: 20px;
+            cursor: pointer;
+            font-size: 0.85em;
+            transition: all 0.2s;
+        }
+        
+        .month-tag:hover {
+            border-color: #667eea;
+        }
+        
+        .month-tag.selected {
+            /* Styles applied via JavaScript */
+        }
+        
+        .filter-actions {
+            display: flex;
+            gap: 10px;
+        }
+        
+        .btn-small {
+            padding: 8px 16px;
+            font-size: 0.85em;
+            background: #666;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+        }
+        
+        .btn-small:hover {
+            background: #555;
+        }
+        
+        .spinner {
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #667eea;
+            border-radius: 50%;
+            width: 24px;
+            height: 24px;
+            animation: spin 1s linear infinite;
+            display: inline-block;
+            margin-right: 10px;
+            vertical-align: middle;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        
+        .help-text {
+            color: #666;
+            font-size: 0.85em;
+            margin-top: 5px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🗺️ Travel Location Extractor</h1>
+        <p class="subtitle">Extract GPS data from photos and visualize your travels on an interactive map</p>
+        
+        <div class="checkbox-group">
+            <input type="checkbox" id="useExistingCsv" onchange="togglePathInput()">
+            <label for="useExistingCsv">Use existing CSV (skip extraction)</label>
+        </div>
+        
+        <div class="form-group" id="pathGroup">
+            <label for="paths">Photo/Video Folder Paths</label>
+            <textarea 
+                id="paths" 
+                rows="5" 
+                placeholder="Enter folder paths (one per line)&#10;Example:&#10;/Volumes/SujaySSD/trips/2025/Trip1&#10;/Users/username/Pictures/Vacation"
+            ></textarea>
+            <p class="help-text">Enter one or more folder paths containing photos with GPS data</p>
+        </div>
+        
+        <button class="btn" onclick="startExtraction()" id="extractBtn">
+            Extract & Generate Map
+        </button>
+        
+        <div id="status" class="status"></div>
+        
+        <div id="filterSection" class="filter-section">
+            <div class="filter-title">🔍 Filter by Month</div>
+            <div id="monthFilters" class="month-filters"></div>
+            <div class="filter-actions">
+                <button class="btn-small" onclick="selectAllMonths()">Select All</button>
+                <button class="btn-small" onclick="clearAllMonths()">Clear All</button>
+                <button class="btn btn-secondary" onclick="applyFilter()" style="flex: 1; margin: 0;">Apply Filter & View Map</button>
+            </div>
+        </div>
+        
+        <div id="actions" class="actions">
+            <button class="btn btn-secondary" onclick="window.open('/map', '_blank')">
+                🗺️ View Map
+            </button>
+            <button class="btn btn-tertiary" onclick="window.open('/csv', '_blank')">
+                📥 Download CSV
+            </button>
+        </div>
+    </div>
+    
+    <script>
+        let statusCheckInterval;
+        let allLocations = [];
+        let availableMonths = [];
+        let selectedMonths = new Set();
+        
+        function getMonthColor(month) {
+            const monthName = month.split(' ')[0];
+            const colors = {
+                'January': '#2196f3', 'February': '#9c27b0', 'March': '#4caf50',
+                'April': '#ff9800', 'May': '#f44336', 'June': '#e91e63',
+                'July': '#03a9f4', 'August': '#8bc34a', 'September': '#f5deb3',
+                'October': '#1565c0', 'November': '#c62828', 'December': '#2e7d32'
+            };
+            return colors[monthName] || '#999';
+        }
+        
+        function sortMonths(months) {
+            const monthOrder = {
+                'January': 1, 'February': 2, 'March': 3, 'April': 4,
+                'May': 5, 'June': 6, 'July': 7, 'August': 8,
+                'September': 9, 'October': 10, 'November': 11, 'December': 12
+            };
+            
+            return months.sort((a, b) => {
+                const [monthA, yearA] = a.split(' ');
+                const [monthB, yearB] = b.split(' ');
+                
+                // Sort by year descending, then by month descending
+                if (yearA !== yearB) {
+                    return yearB - yearA;
+                }
+                return monthOrder[monthB] - monthOrder[monthA];
+            });
+        }
+        
+        function togglePathInput() {
+            const useExisting = document.getElementById('useExistingCsv').checked;
+            const pathGroup = document.getElementById('pathGroup');
+            const extractBtn = document.getElementById('extractBtn');
+            
+            if (useExisting) {
+                pathGroup.style.display = 'none';
+                extractBtn.textContent = 'Load Existing Data & View Map';
+            } else {
+                pathGroup.style.display = 'block';
+                extractBtn.textContent = 'Extract & Generate Map';
+            }
+        }
+        
+        function startExtraction() {
+            const useExisting = document.getElementById('useExistingCsv').checked;
+            
+            if (useExisting) {
+                // Skip extraction, just load existing CSV
+                document.getElementById('extractBtn').disabled = true;
+                showStatus('info', '<span class="spinner"></span>Loading existing data...');
+                
+                loadLocations();
+                return;
+            }
+            
+            const paths = document.getElementById('paths').value
+                .split('\n')
+                .map(p => p.trim())
+                .filter(p => p.length > 0);
+            
+            if (paths.length === 0) {
+                showStatus('error', 'Please enter at least one folder path');
+                return;
+            }
+            
+            document.getElementById('extractBtn').disabled = true;
+            document.getElementById('actions').classList.remove('show');
+            document.getElementById('filterSection').classList.remove('show');
+            
+            fetch('/extract', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ paths: paths })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.error) {
+                    showStatus('error', data.error);
+                    document.getElementById('extractBtn').disabled = false;
+                } else {
+                    showStatus('info', '<span class="spinner"></span>Processing started...');
+                    startStatusCheck();
+                }
+            })
+            .catch(error => {
+                showStatus('error', 'Error: ' + error.message);
+                document.getElementById('extractBtn').disabled = false;
+            });
+        }
+        
+        function startStatusCheck() {
+            statusCheckInterval = setInterval(checkStatus, 1000);
+        }
+        
+        function checkStatus() {
+            fetch('/status')
+                .then(response => response.json())
+                .then(data => {
+                    if (data.running) {
+                        showStatus('info', '<span class="spinner"></span>' + data.progress);
+                    } else if (data.complete) {
+                        clearInterval(statusCheckInterval);
+                        const duration = data.duration ? formatDuration(data.duration) : '';
+                        const durationText = duration ? ` ⏱️ Total time: ${duration}` : '';
+                        const completionMessage = data.progress + ' Map and CSV generated successfully!' + durationText;
+                        showStatus('success', completionMessage);
+                        document.getElementById('extractBtn').disabled = false;
+                        loadLocations(completionMessage);
+                    } else if (data.error) {
+                        clearInterval(statusCheckInterval);
+                        const duration = data.duration ? formatDuration(data.duration) : '';
+                        const durationText = duration ? ` (failed after ${duration})` : '';
+                        showStatus('error', '❌ Error: ' + data.error + durationText);
+                        document.getElementById('extractBtn').disabled = false;
+                    }
+                });
+        }
+        
+        function formatDuration(seconds) {
+            if (seconds < 60) {
+                return `${Math.round(seconds)}s`;
+            } else if (seconds < 3600) {
+                const mins = Math.floor(seconds / 60);
+                const secs = Math.round(seconds % 60);
+                return `${mins}m ${secs}s`;
+            } else {
+                const hours = Math.floor(seconds / 3600);
+                const mins = Math.floor((seconds % 3600) / 60);
+                return `${hours}h ${mins}m`;
+            }
+        }
+        
+        function loadLocations(completionMessage) {
+            fetch('/locations')
+                .then(response => response.json())
+                .then(data => {
+                    if (data.error) {
+                        showStatus('error', data.error);
+                        document.getElementById('extractBtn').disabled = false;
+                        return;
+                    }
+                    
+                    allLocations = data.locations;
+                    availableMonths = sortMonths(data.months.slice());
+                    selectedMonths = new Set(availableMonths);
+                    
+                    renderMonthFilters();
+                    document.getElementById('filterSection').classList.add('show');
+                    
+                    // Keep the completion message with timing if provided, otherwise show default
+                    if (completionMessage) {
+                        showStatus('success', completionMessage);
+                    } else {
+                        showStatus('success', '✅ Data loaded successfully! Map ready.');
+                    }
+                    document.getElementById('extractBtn').disabled = false;
+                    
+                    // Show action buttons
+                    const actionsDiv = document.getElementById('actions');
+                    actionsDiv.innerHTML = `
+                        <button class="btn btn-secondary" onclick="window.location.href='/map'">
+                            🗺️ View Map
+                        </button>
+                        <button class="btn btn-tertiary" onclick="window.open('/csv', '_blank')">
+                            📥 Download CSV
+                        </button>
+                    `;
+                    actionsDiv.classList.add('show');
+                })
+                .catch(error => {
+                    showStatus('error', 'Error loading data: ' + error.message + '. Please run extraction first.');
+                    document.getElementById('extractBtn').disabled = false;
+                });
+        }
+        
+        function renderMonthFilters() {
+            const container = document.getElementById('monthFilters');
+            container.innerHTML = '';
+            
+            availableMonths.forEach(month => {
+                const tag = document.createElement('div');
+                tag.className = 'month-tag selected';
+                tag.textContent = month;
+                const color = getMonthColor(month);
+                tag.style.backgroundColor = color + '20';
+                tag.style.color = '#333';
+                tag.style.borderColor = color;
+                tag.style.fontWeight = '600';
+                tag.onclick = () => toggleMonth(month, tag);
+                container.appendChild(tag);
+            });
+        }
+        
+        function toggleMonth(month, element) {
+            const color = getMonthColor(month);
+            if (selectedMonths.has(month)) {
+                selectedMonths.delete(month);
+                element.classList.remove('selected');
+                element.style.backgroundColor = 'white';
+                element.style.color = '#666';
+                element.style.borderColor = '#ddd';
+                element.style.fontWeight = 'normal';
+            } else {
+                selectedMonths.add(month);
+                element.classList.add('selected');
+                element.style.backgroundColor = color + '20';
+                element.style.color = '#333';
+                element.style.borderColor = color;
+                element.style.fontWeight = '600';
+            }
+        }
+        
+        function selectAllMonths() {
+            selectedMonths = new Set(availableMonths);
+            document.querySelectorAll('.month-tag').forEach(tag => {
+                const month = tag.textContent;
+                const color = getMonthColor(month);
+                tag.classList.add('selected');
+                tag.style.backgroundColor = color + '20';
+                tag.style.color = '#333';
+                tag.style.borderColor = color;
+                tag.style.fontWeight = '600';
+            });
+        }
+        
+        function clearAllMonths() {
+            selectedMonths.clear();
+            document.querySelectorAll('.month-tag').forEach(tag => {
+                tag.classList.remove('selected');
+                tag.style.backgroundColor = 'white';
+                tag.style.color = '#666';
+                tag.style.borderColor = '#ddd';
+                tag.style.fontWeight = 'normal';
+            });
+        }
+        
+        function applyFilter() {
+            if (selectedMonths.size === 0) {
+                showStatus('error', 'Please select at least one month');
+                return;
+            }
+            
+            // Filter locations by selected months
+            const filteredLocations = allLocations.filter(loc => 
+                selectedMonths.has(loc.month)
+            );
+            
+            if (filteredLocations.length === 0) {
+                showStatus('error', 'No locations found for selected months');
+                return;
+            }
+            
+            // Generate filtered map
+            showStatus('info', '<span class="spinner"></span>Generating filtered map...');
+            
+            fetch('/generate_filtered_map', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ 
+                    locations: filteredLocations,
+                    months: Array.from(selectedMonths)
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    showStatus('success', '✅ Filtered map generated!');
+                    window.open('/filtered_map', '_blank');
+                } else {
+                    showStatus('error', 'Error generating filtered map');
+                }
+            })
+            .catch(error => {
+                showStatus('error', 'Error: ' + error.message);
+            });
+        }
+        
+        function showStatus(type, message) {
+            const statusDiv = document.getElementById('status');
+            statusDiv.className = 'status ' + type;
+            statusDiv.innerHTML = message;
+            statusDiv.style.display = 'block';
+        }
+    </script>
+</body>
+</html>

@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html>
+<head>
+    
+    <meta http-equiv="content-type" content="text/html; charset=UTF-8" />
+    <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.js"></script>
+    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.2.2/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.js"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.css"/>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.2.2/dist/css/bootstrap.min.css"/>
+    <link rel="stylesheet" href="https://netdna.bootstrapcdn.com/bootstrap/3.0.0/css/bootstrap-glyphicons.css"/>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.2.0/css/all.min.css"/>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.css"/>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/python-visualization/folium/folium/templates/leaflet.awesome.rotate.min.css"/>
+    
+            <meta name="viewport" content="width=device-width,
+                initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+            <style>
+                #map_b63ad6b0655fbcc5a220342a681cf3d8 {
+                    position: relative;
+                    width: 100.0%;
+                    height: 100.0%;
+                    left: 0.0%;
+                    top: 0.0%;
+                }
+                .leaflet-container { font-size: 1rem; }
+            </style>
+
+            <style>html, body {
+                width: 100%;
+                height: 100%;
+                margin: 0;
+                padding: 0;
+            }
+            </style>
+
+            <style>#map {
+                position:absolute;
+                top:0;
+                bottom:0;
+                right:0;
+                left:0;
+                }
+            </style>
+
+            <script>
+                L_NO_TOUCH = false;
+                L_DISABLE_3D = false;
+            </script>
+
+        
+</head>
+<body>
+    
+    
+    <div style="position: fixed; 
+                bottom: 50px; right: 50px; width: 200px; height: auto; 
+                background-color: white; z-index:9999; font-size:14px;
+                border:2px solid grey; border-radius: 5px; padding: 10px">
+    <h4 style="margin-top:0;">Travel Locations</h4>
+    <p><i class="fa fa-circle" style="color:blue"></i> Jan-Mar</p>
+    <p><i class="fa fa-circle" style="color:green"></i> Mar-Apr</p>
+    <p><i class="fa fa-circle" style="color:red"></i> May-Jun</p>
+    <p><i class="fa fa-circle" style="color:lightblue"></i> Jul-Sep</p>
+    <p><i class="fa fa-circle" style="color:darkblue"></i> Oct-Dec</p>
+    <p style="margin-top: 10px; font-size: 12px;">
+        <b>Circles:</b> 50km radius<br>
+        <b>Markers:</b> Exact locations
+    </p>
+    </div>
+    
+    
+            <div class="folium-map" id="map_b63ad6b0655fbcc5a220342a681cf3d8" ></div>
+        
+</body>
+<script>
+    
+    
+            var map_b63ad6b0655fbcc5a220342a681cf3d8 = L.map(
+                "map_b63ad6b0655fbcc5a220342a681cf3d8",
+                {
+                    center: [16.396702758664627, 81.80827893730887],
+                    crs: L.CRS.EPSG3857,
+                    ...{
+  "zoom": 6,
+  "zoomControl": true,
+  "preferCanvas": false,
+}
+
+                }
+            );
+
+            
+
+        
+    
+            var tile_layer_38bb5f0b305e47deea2bbdd84b9365f3 = L.tileLayer(
+                "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+                {
+  "minZoom": 0,
+  "maxZoom": 19,
+  "maxNativeZoom": 19,
+  "noWrap": false,
+  "attribution": "\u0026copy; \u003ca href=\"https://www.openstreetmap.org/copyright\"\u003eOpenStreetMap\u003c/a\u003e contributors",
+  "subdomains": "abc",
+  "detectRetina": false,
+  "tms": false,
+  "opacity": 1,
+}
+
+            );
+        
+    
+            tile_layer_38bb5f0b305e47deea2bbdd84b9365f3.addTo(map_b63ad6b0655fbcc5a220342a681cf3d8);
+        
+    
+            var circle_49ab8cfc2cd952bce2f963d9624f346a = L.circle(
+                [19.8285, 85.8984],
+                {"bubblingMouseEvents": true, "color": "pink", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "pink", "fillOpacity": 0.15, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "opacity": 0.5, "radius": 50000, "stroke": true, "weight": 3}
+            ).addTo(map_b63ad6b0655fbcc5a220342a681cf3d8);
+        
+    
+        var popup_01d31e9ca1e894ccbef9fe19c4272504 = L.popup({
+  "maxWidth": "100%",
+});
+
+        
+            
+                var html_4f8e9e205ea19b76fe72ce2a6c49cbca = $(`<div id="html_4f8e9e205ea19b76fe72ce2a6c49cbca" style="width: 100.0%; height: 100.0%;">50km radius around Puri (M), India</div>`)[0];
+                popup_01d31e9ca1e894ccbef9fe19c4272504.setContent(html_4f8e9e205ea19b76fe72ce2a6c49cbca);
+            
+        
+
+        circle_49ab8cfc2cd952bce2f963d9624f346a.bindPopup(popup_01d31e9ca1e894ccbef9fe19c4272504)
+        ;
+
+        
+    
+    
+            var marker_255841277bf1e9ee72ea87d92cc227ff = L.marker(
+                [19.8285, 85.8984],
+                {
+}
+            ).addTo(map_b63ad6b0655fbcc5a220342a681cf3d8);
+        
+    
+            var icon_83b4d9d2f054e8e282e1959e4a33aa6c = L.AwesomeMarkers.icon(
+                {
+  "markerColor": "pink",
+  "iconColor": "white",
+  "icon": "camera",
+  "prefix": "fa",
+  "extraClasses": "fa-rotate-0",
+}
+            );
+        
+    
+        var popup_32ca58855b99cc84ebbfedfce7b53e76 = L.popup({
+  "maxWidth": 300,
+});
+
+        
+            
+                var html_51dbbe24424cb41fc22a27a92c7bc83d = $(`<div id="html_51dbbe24424cb41fc22a27a92c7bc83d" style="width: 100.0%; height: 100.0%;">         <div style="font-family: Arial; font-size: 12px; min-width: 200px;">             <h4 style="margin: 0 0 10px 0;">Puri (M), India</h4>             <b>Visited in:</b><br>             June 2025<br><br>             <b>Number of folders:</b> 1<br>             <b>Total photos:</b> Multiple<br>         </div>         </div>`)[0];
+                popup_32ca58855b99cc84ebbfedfce7b53e76.setContent(html_51dbbe24424cb41fc22a27a92c7bc83d);
+            
+        
+
+        marker_255841277bf1e9ee72ea87d92cc227ff.bindPopup(popup_32ca58855b99cc84ebbfedfce7b53e76)
+        ;
+
+        
+    
+    
+            marker_255841277bf1e9ee72ea87d92cc227ff.bindTooltip(
+                `<div>
+                     Puri (M), India
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+                marker_255841277bf1e9ee72ea87d92cc227ff.setIcon(icon_83b4d9d2f054e8e282e1959e4a33aa6c);
+            
+    
+            var circle_b51ccfbc83bad41bf887bade9c403cc7 = L.circle(
+                [12.9649, 77.7182],
+                {"bubblingMouseEvents": true, "color": "pink", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "pink", "fillOpacity": 0.15, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "opacity": 0.5, "radius": 50000, "stroke": true, "weight": 3}
+            ).addTo(map_b63ad6b0655fbcc5a220342a681cf3d8);
+        
+    
+        var popup_4be38bbd22b9028156b8a605860fae5c = L.popup({
+  "maxWidth": "100%",
+});
+
+        
+            
+                var html_11b6ecd3fa913b58f8fb1d59ec021b6f = $(`<div id="html_11b6ecd3fa913b58f8fb1d59ec021b6f" style="width: 100.0%; height: 100.0%;">50km radius around 🏙️ Bengaluru, India</div>`)[0];
+                popup_4be38bbd22b9028156b8a605860fae5c.setContent(html_11b6ecd3fa913b58f8fb1d59ec021b6f);
+            
+        
+
+        circle_b51ccfbc83bad41bf887bade9c403cc7.bindPopup(popup_4be38bbd22b9028156b8a605860fae5c)
+        ;
+
+        
+    
+    
+            var marker_77054d00decc37ba2d642887cf693b23 = L.marker(
+                [12.9649, 77.7182],
+                {
+}
+            ).addTo(map_b63ad6b0655fbcc5a220342a681cf3d8);
+        
+    
+            var icon_a43c6103b8af2613426662f6179aee47 = L.AwesomeMarkers.icon(
+                {
+  "markerColor": "pink",
+  "iconColor": "white",
+  "icon": "camera",
+  "prefix": "fa",
+  "extraClasses": "fa-rotate-0",
+}
+            );
+        
+    
+        var popup_9cbc0a613b0a6bca0e96a7d8b84e3e52 = L.popup({
+  "maxWidth": 300,
+});
+
+        
+            
+                var html_3ee9c67eeb5ef6ebf074a0680232ea4e = $(`<div id="html_3ee9c67eeb5ef6ebf074a0680232ea4e" style="width: 100.0%; height: 100.0%;">         <div style="font-family: Arial; font-size: 12px; min-width: 200px;">             <h4 style="margin: 0 0 10px 0;">🏙️ Bengaluru, India</h4>             <b>Visited in:</b><br>             June 2025<br><br>             <b>Number of folders:</b> 1<br>             <b>Total photos:</b> Multiple<br>         </div>         </div>`)[0];
+                popup_9cbc0a613b0a6bca0e96a7d8b84e3e52.setContent(html_3ee9c67eeb5ef6ebf074a0680232ea4e);
+            
+        
+
+        marker_77054d00decc37ba2d642887cf693b23.bindPopup(popup_9cbc0a613b0a6bca0e96a7d8b84e3e52)
+        ;
+
+        
+    
+    
+            marker_77054d00decc37ba2d642887cf693b23.bindTooltip(
+                `<div>
+                     🏙️ Bengaluru, India
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+                marker_77054d00decc37ba2d642887cf693b23.setIcon(icon_a43c6103b8af2613426662f6179aee47);
+            
+</script>
+</html>
