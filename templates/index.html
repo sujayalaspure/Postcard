@@ -276,16 +276,6 @@
         
         <div id="status" class="status"></div>
         
-        <div id="filterSection" class="filter-section">
-            <div class="filter-title">🔍 Filter by Month</div>
-            <div id="monthFilters" class="month-filters"></div>
-            <div class="filter-actions">
-                <button class="btn-small" onclick="selectAllMonths()">Select All</button>
-                <button class="btn-small" onclick="clearAllMonths()">Clear All</button>
-                <button class="btn btn-secondary" onclick="applyFilter()" style="flex: 1; margin: 0;">Apply Filter & View Map</button>
-            </div>
-        </div>
-        
         <div id="actions" class="actions">
             <button class="btn btn-secondary" onclick="window.open('/map', '_blank')">
                 🗺️ View Map
@@ -299,38 +289,6 @@
     <script>
         let statusCheckInterval;
         let allLocations = [];
-        let availableMonths = [];
-        let selectedMonths = new Set();
-        
-        function getMonthColor(month) {
-            const monthName = month.split(' ')[0];
-            const colors = {
-                'January': '#2196f3', 'February': '#9c27b0', 'March': '#4caf50',
-                'April': '#ff9800', 'May': '#f44336', 'June': '#e91e63',
-                'July': '#03a9f4', 'August': '#8bc34a', 'September': '#f5deb3',
-                'October': '#1565c0', 'November': '#c62828', 'December': '#2e7d32'
-            };
-            return colors[monthName] || '#999';
-        }
-        
-        function sortMonths(months) {
-            const monthOrder = {
-                'January': 1, 'February': 2, 'March': 3, 'April': 4,
-                'May': 5, 'June': 6, 'July': 7, 'August': 8,
-                'September': 9, 'October': 10, 'November': 11, 'December': 12
-            };
-            
-            return months.sort((a, b) => {
-                const [monthA, yearA] = a.split(' ');
-                const [monthB, yearB] = b.split(' ');
-                
-                // Sort by year descending, then by month descending
-                if (yearA !== yearB) {
-                    return yearB - yearA;
-                }
-                return monthOrder[monthB] - monthOrder[monthA];
-            });
-        }
         
         function togglePathInput() {
             const useExisting = document.getElementById('useExistingCsv').checked;
@@ -370,7 +328,6 @@
             
             document.getElementById('extractBtn').disabled = true;
             document.getElementById('actions').classList.remove('show');
-            document.getElementById('filterSection').classList.remove('show');
             
             fetch('/extract', {
                 method: 'POST',
@@ -404,7 +361,15 @@
                 .then(response => response.json())
                 .then(data => {
                     if (data.running) {
-                        showStatus('info', '<span class="spinner"></span>' + data.progress);
+                        let progressMsg = data.progress;
+                        
+                        // Add file progress if in scanning phase
+                        if (data.current_step === 'scanning' && data.total_files > 0) {
+                            const percent = Math.round((data.files_scanned / data.total_files) * 100);
+                            progressMsg = `${data.progress}<br><span style="font-size: 0.9em;">📄 Scanned ${data.files_scanned} / ${data.total_files} files (${percent}%)</span>`;
+                        }
+                        
+                        showStatus('info', '<span class="spinner"></span>' + progressMsg);
                     } else if (data.complete) {
                         clearInterval(statusCheckInterval);
                         const duration = data.duration ? formatDuration(data.duration) : '';
@@ -448,11 +413,6 @@
                     }
                     
                     allLocations = data.locations;
-                    availableMonths = sortMonths(data.months.slice());
-                    selectedMonths = new Set(availableMonths);
-                    
-                    renderMonthFilters();
-                    document.getElementById('filterSection').classList.add('show');
                     
                     // Keep the completion message with timing if provided, otherwise show default
                     if (completionMessage) {
@@ -478,110 +438,6 @@
                     showStatus('error', 'Error loading data: ' + error.message + '. Please run extraction first.');
                     document.getElementById('extractBtn').disabled = false;
                 });
-        }
-        
-        function renderMonthFilters() {
-            const container = document.getElementById('monthFilters');
-            container.innerHTML = '';
-            
-            availableMonths.forEach(month => {
-                const tag = document.createElement('div');
-                tag.className = 'month-tag selected';
-                tag.textContent = month;
-                const color = getMonthColor(month);
-                tag.style.backgroundColor = color + '20';
-                tag.style.color = '#333';
-                tag.style.borderColor = color;
-                tag.style.fontWeight = '600';
-                tag.onclick = () => toggleMonth(month, tag);
-                container.appendChild(tag);
-            });
-        }
-        
-        function toggleMonth(month, element) {
-            const color = getMonthColor(month);
-            if (selectedMonths.has(month)) {
-                selectedMonths.delete(month);
-                element.classList.remove('selected');
-                element.style.backgroundColor = 'white';
-                element.style.color = '#666';
-                element.style.borderColor = '#ddd';
-                element.style.fontWeight = 'normal';
-            } else {
-                selectedMonths.add(month);
-                element.classList.add('selected');
-                element.style.backgroundColor = color + '20';
-                element.style.color = '#333';
-                element.style.borderColor = color;
-                element.style.fontWeight = '600';
-            }
-        }
-        
-        function selectAllMonths() {
-            selectedMonths = new Set(availableMonths);
-            document.querySelectorAll('.month-tag').forEach(tag => {
-                const month = tag.textContent;
-                const color = getMonthColor(month);
-                tag.classList.add('selected');
-                tag.style.backgroundColor = color + '20';
-                tag.style.color = '#333';
-                tag.style.borderColor = color;
-                tag.style.fontWeight = '600';
-            });
-        }
-        
-        function clearAllMonths() {
-            selectedMonths.clear();
-            document.querySelectorAll('.month-tag').forEach(tag => {
-                tag.classList.remove('selected');
-                tag.style.backgroundColor = 'white';
-                tag.style.color = '#666';
-                tag.style.borderColor = '#ddd';
-                tag.style.fontWeight = 'normal';
-            });
-        }
-        
-        function applyFilter() {
-            if (selectedMonths.size === 0) {
-                showStatus('error', 'Please select at least one month');
-                return;
-            }
-            
-            // Filter locations by selected months
-            const filteredLocations = allLocations.filter(loc => 
-                selectedMonths.has(loc.month)
-            );
-            
-            if (filteredLocations.length === 0) {
-                showStatus('error', 'No locations found for selected months');
-                return;
-            }
-            
-            // Generate filtered map
-            showStatus('info', '<span class="spinner"></span>Generating filtered map...');
-            
-            fetch('/generate_filtered_map', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({ 
-                    locations: filteredLocations,
-                    months: Array.from(selectedMonths)
-                })
-            })
-            .then(response => response.json())
-            .then(data => {
-                if (data.success) {
-                    showStatus('success', '✅ Filtered map generated!');
-                    window.open('/filtered_map', '_blank');
-                } else {
-                    showStatus('error', 'Error generating filtered map');
-                }
-            })
-            .catch(error => {
-                showStatus('error', 'Error: ' + error.message);
-            });
         }
         
         function showStatus(type, message) {

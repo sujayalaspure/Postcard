@@ -1,0 +1,27 @@
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# Virtual environment
+location/
+venv/
+env/
+
+# Extraction cache (large file with EXIF data)
+.extraction_cache.json
+
+# Generated files
+travel_locations.csv
+travel_map.html
+filtered_map.html
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db

@@ -32,7 +32,10 @@ processing_status = {
     'error': None,
     'start_time': None,
     'end_time': None,
-    'duration': None
+    'duration': None,
+    'files_scanned': 0,
+    'total_files': 0,
+    'current_step': ''
 }
 
 
@@ -59,6 +62,12 @@ def run_extraction(paths):
             mins = int((seconds % 3600) / 60)
             return f"{hours}h {mins}m"
     
+    def file_progress_callback(scanned, total):
+        """Callback to update file scanning progress."""
+        processing_status['files_scanned'] = scanned
+        processing_status['total_files'] = total
+        processing_status['current_step'] = 'scanning'
+    
     try:
         start_time = time.time()
         processing_status['running'] = True
@@ -67,28 +76,87 @@ def run_extraction(paths):
         processing_status['start_time'] = start_time
         processing_status['end_time'] = None
         processing_status['duration'] = None
+        processing_status['files_scanned'] = 0
+        processing_status['total_files'] = 0
+        processing_status['current_step'] = 'starting'
         processing_status['progress'] = 'Starting extraction...'
         
         # Import the extraction functions
         sys.path.insert(0, str(Path(__file__).parent))
-        from extract_travel_locations import process_media_files, write_csv
+        from extract_travel_locations import process_media_files
+        from lib.csv_writer import write_location_csv
         
         update_progress('📂 Scanning folders and reading files')
         
-        # Process files
-        location_data = process_media_files(paths)
+        # Process files with progress callback
+        location_data = process_media_files(paths, progress_callback=file_progress_callback)
         
         if not location_data:
             processing_status['error'] = 'No location data found in any of the files.'
             processing_status['running'] = False
             return
         
-        update_progress(f'📝 Writing CSV with {len(location_data)} locations')
+        processing_status['current_step'] = 'writing'
         
         # Generate output filename
         output_file = Path(__file__).parent / 'travel_locations.csv'
-        write_csv(location_data, str(output_file))
         
+        # Load existing data if available
+        existing_data = {}
+        if output_file.exists():
+            update_progress('📖 Loading existing location data')
+            try:
+                import csv
+                with open(output_file, 'r', encoding='utf-8') as f:
+                    reader = csv.DictReader(f)
+                    for row in reader:
+                        month = row['month']
+                        location = row['location']
+                        if month not in existing_data:
+                            existing_data[month] = {}
+                        if location not in existing_data[month]:
+                            existing_data[month][location] = {
+                                'coords': [],
+                                'folders': set(),
+                                'photos': []
+                            }
+                        existing_data[month][location]['coords'].append(
+                            (float(row['latitude']), float(row['longitude']))
+                        )
+                        existing_data[month][location]['folders'].update(
+                            row['folder_paths'].split('|')
+                        )
+                        existing_data[month][location]['photos'].extend(
+                            row['photos'].split('|')
+                        )
+            except Exception as e:
+                update_progress(f'⚠️  Could not load existing data: {str(e)}')
+        
+        # Merge new data with existing data
+        merged_data = existing_data.copy()
+        for month, locations in location_data.items():
+            if month not in merged_data:
+                merged_data[month] = {}
+            for location, data in locations.items():
+                if location not in merged_data[month]:
+                    merged_data[month][location] = {
+                        'coords': [],
+                        'folders': set(),
+                        'photos': []
+                    }
+                # Merge coordinates, folders, and photos
+                merged_data[month][location]['coords'].extend(data['coords'])
+                merged_data[month][location]['folders'].update(data['folders'])
+                # Avoid duplicate photos
+                existing_photos = set(merged_data[month][location]['photos'])
+                for photo in data['photos']:
+                    if photo not in existing_photos:
+                        merged_data[month][location]['photos'].append(photo)
+        
+        update_progress(f'📝 Writing CSV with {len(merged_data)} months')
+        write_location_csv(merged_data, str(output_file))
+        
+        processing_status['current_step'] = 'mapping'
         update_progress('🗺️ Generating interactive map')
         
         # Generate map
@@ -184,11 +252,26 @@ def view_map():
 
 @app.route('/locations')
 def get_locations():
-    """Get all locations from CSV."""
+    """Get all locations from CSV with photo metadata from cache."""
     csv_file = Path(__file__).parent / 'travel_locations.csv'
+    cache_file = Path(__file__).parent / '.extraction_cache.json'
     
     if not csv_file.exists():
         return jsonify({'error': 'CSV not yet generated'}), 404
+    
+    # Load cache for photo metadata
+    photo_cache = {}
+    if cache_file.exists():
+        try:
+            from lib.cache import ExtractionCache
+            cache = ExtractionCache(str(cache_file))
+            # Build a quick lookup map: photo_path -> cached_data
+            for file_key, file_data in cache.cache.get('files', {}).items():
+                photo_path = file_data.get('path')
+                if photo_path:
+                    photo_cache[photo_path] = file_data.get('data', {})
+        except Exception as e:
+            print(f"Warning: Could not load cache: {e}")
     
     import csv
     locations = []
@@ -204,6 +287,18 @@ def get_locations():
                 photos = row.get('photos', '').split('\n') if row.get('photos') else []
                 photos = [p.strip() for p in photos if p.strip()]  # Filter empty lines
                 
+                # Enrich photos with cache metadata
+                enriched_photos = []
+                for photo_path in photos:
+                    photo_data = {'path': photo_path}
+                    if photo_path in photo_cache:
+                        cached = photo_cache[photo_path]
+                        photo_data['location'] = cached.get('location')
+                        photo_data['lat'] = cached.get('lat')
+                        photo_data['lon'] = cached.get('lon')
+                        photo_data['date'] = cached.get('date')
+                    enriched_photos.append(photo_data)
+                
                 locations.append({
                     'month': row['month'],
                     'location': row['location'],
@@ -211,7 +306,7 @@ def get_locations():
                     'longitude': lon,
                     'folders': row['folder_paths'].split('\n') if row['folder_paths'] else [],
                     'photo_count': len(photos),
-                    'photos': photos
+                    'photos': enriched_photos  # Now includes location metadata
                 })
                 months.add(row['month'])
     
@@ -219,6 +314,42 @@ def get_locations():
         'locations': locations,
         'months': sorted(list(months), key=lambda x: x.split()[-1] + x.split()[0])
     })
+
+
+@app.route('/photo_metadata/<path:photo_path>')
+def get_photo_metadata(photo_path):
+    """Get comprehensive EXIF metadata for a photo."""
+    try:
+        import urllib.parse
+        
+        # The Flask path converter removes the leading slash, so add it back
+        decoded_path = '/' + urllib.parse.unquote(photo_path)
+        
+        print(f"[METADATA] Received path: {photo_path}")
+        print(f"[METADATA] Decoded path: {decoded_path}")
+        
+        from pathlib import Path
+        from lib.exif_handler import get_comprehensive_exif
+        
+        # Check if file exists
+        file_path = Path(decoded_path)
+        print(f"[METADATA] File exists: {file_path.exists()}")
+        
+        if not file_path.exists():
+            return jsonify({'success': False, 'error': f'File not found: {decoded_path}'})
+        
+        metadata = get_comprehensive_exif(decoded_path)
+        print(f"[METADATA] Metadata extracted: {metadata is not None}")
+        
+        if metadata:
+            return jsonify({'success': True, 'metadata': metadata})
+        else:
+            return jsonify({'success': False, 'error': 'No metadata found in image'})
+    except Exception as e:
+        print(f"[METADATA] Error: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)})
 
 
 @app.route('/photo/<path:photo_path>')
@@ -318,17 +449,23 @@ def generate_filtered_map():
                 coord_data[key] = []
             coord_data[key].append(loc)
         
-        # Build JavaScript data for photos
+        # Build JavaScript data for photos with unique IDs
         photo_data_js = {}
+        marker_index = 0
         for (lat, lon), loc_list in coord_data.items():
             location_name = loc_list[0]['location']
             all_photos = []
             for loc in loc_list:
                 all_photos.extend(loc.get('photos', []))
-            photo_data_js[location_name] = {
+            
+            # Create unique marker ID using coordinates
+            marker_id = f"marker_{lat}_{lon}"
+            photo_data_js[marker_id] = {
                 'photos': all_photos,
-                'month': ', '.join(sorted(set(loc['month'] for loc in loc_list)))
+                'month': ', '.join(sorted(set(loc['month'] for loc in loc_list))),
+                'location': location_name
             }
+            marker_index += 1
         
         import json
         photo_data_json = json.dumps(photo_data_js)
@@ -346,9 +483,8 @@ def generate_filtered_map():
             month_name = first_month.split()[0]
             color = month_colors.get(month_name, 'gray')
             
-            # Create a safer location key for JavaScript
-            location_key = location_name.replace("'", "\\'").replace('"', '\\"')
-            months_str = ', '.join(sorted(months)).replace("'", "\\'").replace('"', '\\"')
+            # Create unique marker ID using coordinates
+            marker_id = f"marker_{lat}_{lon}"
             
             popup_html = f"""
             <div style="font-family: Arial; font-size: 12px; min-width: 200px;">
@@ -360,24 +496,13 @@ def generate_filtered_map():
                     <span style="font-weight: bold; margin-left: 5px;">{total_photos}</span>
                     <span style="color: #666; margin-left: 3px;">photo{'s' if total_photos != 1 else ''}</span>
                 </div>
-                <button onclick="parent.showPhotosFromMap('{location_key}')" 
+                <button onclick="parent.showPhotosFromMap('{marker_id}')" 
                         style="width: 100%; padding: 8px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); 
                                color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: 600;">
                     View Photos
                 </button>
             </div>
             """
-            
-            # Add radius circle
-            folium.Circle(
-                location=[lat, lon],
-                radius=50000,
-                color=color,
-                fill=True,
-                fillColor=color,
-                fillOpacity=0.15,
-                opacity=0.5
-            ).add_to(m)
             
             # Add marker with custom icon showing photo count
             icon_html = f"""
@@ -445,7 +570,7 @@ if __name__ == '__main__':
     templates_dir.mkdir(exist_ok=True)
     
     # Create map view template
-    map_view_html = '''<!DOCTYPE html>
+    map_view_html = r'''<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
@@ -491,16 +616,23 @@ if __name__ == '__main__':
         .filter-label {
             font-weight: 600;
             color: #333;
+            min-width: fit-content;
         }
         
-        .month-filters {
+        .filter-section {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        
+        .year-filters, .month-filters {
             display: flex;
             flex-wrap: wrap;
             gap: 8px;
-            flex: 1;
         }
         
-        .month-tag {
+        .year-tag, .month-tag {
             padding: 6px 12px;
             background: white;
             border: 2px solid #ddd;
@@ -510,8 +642,15 @@ if __name__ == '__main__':
             transition: all 0.2s;
         }
         
-        .month-tag:hover {
+        .year-tag:hover, .month-tag:hover {
             border-color: #667eea;
+        }
+        
+        .year-tag.selected {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border-color: #667eea;
+            font-weight: 600;
         }
         
         .month-tag.selected {
@@ -710,10 +849,24 @@ if __name__ == '__main__':
         }
         
         .photo-date {
-            padding: 0 10px 10px 10px;
+            padding: 0 10px 5px 10px;
             font-size: 0.8em;
             color: #999;
             font-style: italic;
+        }
+        
+        .photo-location {
+            padding: 0 10px 5px 10px;
+            font-size: 0.85em;
+            color: #2196F3;
+            font-weight: 500;
+        }
+        
+        .photo-coords {
+            padding: 0 10px 10px 10px;
+            font-size: 0.75em;
+            color: #888;
+            font-family: monospace;
         }
         
         .photo-count {
@@ -773,27 +926,86 @@ if __name__ == '__main__':
             bottom: 0;
             background: rgba(0,0,0,0.95);
             z-index: 9999;
-            justify-content: center;
-            align-items: center;
         }
         
         .lightbox.show {
             display: flex;
         }
         
+        .lightbox-container {
+            display: flex;
+            width: 100%;
+            height: 100%;
+        }
+        
         .lightbox-content {
-            position: relative;
-            max-width: 90vw;
-            max-height: 90vh;
+            flex: 1;
             display: flex;
             align-items: center;
             justify-content: center;
+            padding: 60px 20px 60px 20px;
         }
         
         .lightbox-content img {
             max-width: 100%;
-            max-height: 90vh;
+            max-height: 100%;
             object-fit: contain;
+        }
+        
+        .lightbox-metadata {
+            width: 350px;
+            background: rgba(20,20,20,0.95);
+            color: white;
+            overflow-y: auto;
+            padding: 80px 20px 20px 20px;
+            border-left: 1px solid rgba(255,255,255,0.1);
+        }
+        
+        .lightbox-metadata h3 {
+            font-size: 0.9em;
+            color: #667eea;
+            margin: 20px 0 10px 0;
+            padding-bottom: 5px;
+            border-bottom: 1px solid rgba(255,255,255,0.1);
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        
+        .lightbox-metadata h3:first-child {
+            margin-top: 0;
+        }
+        
+        .metadata-item {
+            display: flex;
+            justify-content: space-between;
+            padding: 6px 0;
+            font-size: 0.85em;
+            border-bottom: 1px solid rgba(255,255,255,0.05);
+        }
+        
+        .metadata-label {
+            color: #999;
+            margin-right: 10px;
+            flex-shrink: 0;
+        }
+        
+        .metadata-value {
+            color: white;
+            text-align: right;
+            word-break: break-word;
+        }
+        
+        .metadata-loading {
+            text-align: center;
+            padding: 40px 20px;
+            color: #999;
+        }
+        
+        .metadata-error {
+            text-align: center;
+            padding: 20px;
+            color: #f44336;
+            font-size: 0.85em;
         }
         
         .lightbox-close {
@@ -817,17 +1029,14 @@ if __name__ == '__main__':
         }
         
         .lightbox-nav {
-            position: absolute;
-            top: 50%;
-            transform: translateY(-50%);
             background: rgba(255,255,255,0.2);
             border: none;
             color: white;
-            width: 50px;
-            height: 50px;
+            width: 40px;
+            height: 40px;
             border-radius: 50%;
             cursor: pointer;
-            font-size: 24px;
+            font-size: 20px;
             line-height: 1;
             transition: background 0.2s;
         }
@@ -837,11 +1046,11 @@ if __name__ == '__main__':
         }
         
         .lightbox-nav.prev {
-            left: 20px;
+            margin-right: 10px;
         }
         
         .lightbox-nav.next {
-            right: 20px;
+            margin-left: 10px;
         }
         
         .lightbox-info {
@@ -854,6 +1063,9 @@ if __name__ == '__main__':
             padding: 10px 20px;
             border-radius: 20px;
             font-size: 0.9em;
+            display: flex;
+            align-items: center;
+            gap: 15px;
         }
         
         .lightbox-title {
@@ -878,12 +1090,21 @@ if __name__ == '__main__':
     </div>
     
     <div class="filter-bar">
-        <span class="filter-label">Filter by Month:</span>
-        <div id="monthFilters" class="month-filters"></div>
-        <div class="filter-actions">
+        <div class="filter-section">
+            <span class="filter-label">Year:</span>
+            <div class="year-filters" id="yearFilters"></div>
+            <button class="btn-small" onclick="selectAllYears()">All</button>
+            <button class="btn-small" onclick="clearAllYears()">None</button>
+        </div>
+        <div style="width: 100%; border-top: 1px solid #e0e0e0; margin: 5px 0;"></div>
+        <div class="filter-section">
+            <span class="filter-label">Month:</span>
+            <div class="month-filters" id="monthFilters"></div>
             <button class="btn-small" onclick="selectAllMonths()">All</button>
-            <button class="btn-small" onclick="clearAllMonths()">Clear</button>
-            <button class="btn-small btn-apply" onclick="applyFilter()">Apply</button>
+            <button class="btn-small" onclick="clearAllMonths()">None</button>
+        </div>
+        <div class="filter-actions">
+            <button class="btn-small btn-apply" onclick="applyFilter()">Apply Filter</button>
             <a href="/" class="btn-back">← Back</a>
         </div>
     </div>
@@ -914,17 +1135,26 @@ if __name__ == '__main__':
     <div id="lightbox" class="lightbox">
         <button class="lightbox-close" onclick="closeLightbox()">×</button>
         <div class="lightbox-title" id="lightboxTitle">Image Name</div>
-        <button class="lightbox-nav prev" onclick="navigateLightbox(-1)">‹</button>
-        <button class="lightbox-nav next" onclick="navigateLightbox(1)">›</button>
-        <div class="lightbox-content">
-            <img id="lightboxImg" src="" alt="">
+        <div class="lightbox-container">
+            <div class="lightbox-content">
+                <img id="lightboxImg" src="" alt="">
+            </div>
+            <div class="lightbox-metadata" id="lightboxMetadata">
+                <div class="metadata-loading">Loading metadata...</div>
+            </div>
         </div>
-        <div class="lightbox-info" id="lightboxInfo">1 / 10</div>
+        <div class="lightbox-info" id="lightboxInfo">
+            <button class="lightbox-nav prev" onclick="navigateLightbox(-1)">‹</button>
+            <span id="lightboxInfoText">1 / 10</span>
+            <button class="lightbox-nav next" onclick="navigateLightbox(1)">›</button>
+        </div>
     </div>
     
     <script>
         let allLocations = [];
+        let availableYears = [];
         let availableMonths = [];
+        let selectedYears = new Set();
         let selectedMonths = new Set();
         let locationPhotos = {};  // Store photos for each location
         
@@ -969,8 +1199,21 @@ if __name__ == '__main__':
                 .then(data => {
                     allLocations = data.locations;
                     availableMonths = sortMonths(data.months.slice());
-                    selectedMonths = new Set(availableMonths);
                     
+                    // Extract unique years
+                    const years = new Set();
+                    data.months.forEach(month => {
+                        const year = month.split(' ')[1];
+                        years.add(year);
+                    });
+                    availableYears = Array.from(years).sort((a, b) => b - a);
+                    
+                    // Select all by default
+                    selectedYears = new Set(availableYears);
+                    selectedMonths = new Set(['January', 'February', 'March', 'April', 'May', 'June',
+                                              'July', 'August', 'September', 'October', 'November', 'December']);
+                    
+                    renderYearFilters();
                     renderMonthFilters();
                     applyFilter();
                 })
@@ -980,22 +1223,49 @@ if __name__ == '__main__':
                 });
         }
         
+        function renderYearFilters() {
+            const container = document.getElementById('yearFilters');
+            container.innerHTML = '';
+            
+            availableYears.forEach(year => {
+                const tag = document.createElement('div');
+                tag.className = 'year-tag selected';
+                tag.textContent = year;
+                tag.onclick = () => toggleYear(year, tag);
+                container.appendChild(tag);
+            });
+        }
+        
         function renderMonthFilters() {
             const container = document.getElementById('monthFilters');
             container.innerHTML = '';
             
-            availableMonths.forEach(month => {
+            // Show month names only (not year-specific)
+            const monthNames = ['January', 'February', 'March', 'April', 'May', 'June',
+                               'July', 'August', 'September', 'October', 'November', 'December'];
+            
+            monthNames.forEach(monthName => {
                 const tag = document.createElement('div');
                 tag.className = 'month-tag selected';
-                tag.textContent = month;
-                const color = getMonthColor(month);
+                tag.textContent = monthName;
+                const color = getMonthColor(monthName);
                 tag.style.backgroundColor = color + '20';
                 tag.style.color = '#333';
                 tag.style.borderColor = color;
                 tag.style.fontWeight = '600';
-                tag.onclick = () => toggleMonth(month, tag);
+                tag.onclick = () => toggleMonth(monthName, tag);
                 container.appendChild(tag);
             });
+        }
+        
+        function toggleYear(year, element) {
+            if (selectedYears.has(year)) {
+                selectedYears.delete(year);
+                element.classList.remove('selected');
+            } else {
+                selectedYears.add(year);
+                element.classList.add('selected');
+            }
         }
         
         function toggleMonth(month, element) {
@@ -1017,8 +1287,24 @@ if __name__ == '__main__':
             }
         }
         
+        function selectAllYears() {
+            selectedYears = new Set(availableYears);
+            document.querySelectorAll('.year-tag').forEach(tag => {
+                tag.classList.add('selected');
+            });
+        }
+        
+        function clearAllYears() {
+            selectedYears.clear();
+            document.querySelectorAll('.year-tag').forEach(tag => {
+                tag.classList.remove('selected');
+            });
+        }
+        
         function selectAllMonths() {
-            selectedMonths = new Set(availableMonths);
+            const monthNames = ['January', 'February', 'March', 'April', 'May', 'June',
+                               'July', 'August', 'September', 'October', 'November', 'December'];
+            selectedMonths = new Set(monthNames);
             document.querySelectorAll('.month-tag').forEach(tag => {
                 const month = tag.textContent;
                 const color = getMonthColor(month);
@@ -1042,20 +1328,21 @@ if __name__ == '__main__':
         }
         
         function applyFilter() {
-            if (selectedMonths.size === 0) {
-                alert('Please select at least one month');
+            if (selectedYears.size === 0 || selectedMonths.size === 0) {
+                alert('Please select at least one year and one month');
                 return;
             }
             
             document.getElementById('loading').style.display = 'block';
             document.getElementById('loadingText').textContent = 'Preparing data...';
-            document.getElementById('loadingDetail').textContent = 'Filtering locations by selected months';
+            document.getElementById('loadingDetail').textContent = 'Filtering locations by selected years and months';
             document.getElementById('map').innerHTML = '';
             
-            // Filter locations
-            const filteredLocations = allLocations.filter(loc => 
-                selectedMonths.has(loc.month)
-            );
+            // Filter locations by both year and month
+            const filteredLocations = allLocations.filter(loc => {
+                const [monthName, year] = loc.month.split(' ');
+                return selectedYears.has(year) && selectedMonths.has(monthName);
+            });
             
             document.getElementById('loadingDetail').textContent = `Processing ${filteredLocations.length} locations...`;
             
@@ -1067,6 +1354,7 @@ if __name__ == '__main__':
                 },
                 body: JSON.stringify({ 
                     locations: filteredLocations,
+                    years: Array.from(selectedYears),
                     months: Array.from(selectedMonths)
                 })
             })
@@ -1118,12 +1406,20 @@ if __name__ == '__main__':
             console.log('showPhotos called:', location, month, photos);
             
             // Store photos globally for sorting and lightbox
-            currentPhotos = photos.map((photoPath, index) => ({
-                path: photoPath,
-                fileName: photoPath.split('/').pop(),
-                folderPath: getLastTwoFolders(photoPath),
-                index: index
-            }));
+            // Handle both string paths and photo objects with metadata
+            currentPhotos = photos.map((photoData, index) => {
+                const photoPath = typeof photoData === 'string' ? photoData : photoData.path;
+                return {
+                    path: photoPath,
+                    fileName: photoPath.split('/').pop(),
+                    folderPath: getLastTwoFolders(photoPath),
+                    location: typeof photoData === 'object' ? photoData.location : null,
+                    lat: typeof photoData === 'object' ? photoData.lat : null,
+                    lon: typeof photoData === 'object' ? photoData.lon : null,
+                    capturedDate: typeof photoData === 'object' ? photoData.date : null,
+                    index: index
+                };
+            });
             
             // Update panel info
             document.getElementById('panelLocation').textContent = location;
@@ -1152,11 +1448,27 @@ if __name__ == '__main__':
                 
                 const encodedPath = encodeURIComponent(photo.path.startsWith('/') ? photo.path : '/' + photo.path);
                 
-                const dateStr = extractDateFromFilename(photo.fileName);
+                // Use captured date from EXIF if available, otherwise extract from filename
+                let dateStr = null;
+                if (photo.capturedDate) {
+                    const date = new Date(photo.capturedDate);
+                    dateStr = date.toLocaleString('en-US', { 
+                        year: 'numeric', 
+                        month: 'short', 
+                        day: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit'
+                    });
+                } else {
+                    dateStr = extractDateFromFilename(photo.fileName);
+                }
+                
                 // Show folder path with filename for panel
                 const displayName = photo.folderPath ? `${photo.folderPath}/${photo.fileName}` : photo.fileName;
                 
-                console.log('Photo:', photo.fileName, 'Folder:', photo.folderPath, 'Display:', displayName);
+                // Format coordinates if available
+                const coordsStr = photo.lat && photo.lon ? 
+                    `${photo.lat.toFixed(4)}, ${photo.lon.toFixed(4)}` : null;
                 
                 photoItem.innerHTML = `
                     <img src="/photo/${encodedPath}" 
@@ -1165,7 +1477,9 @@ if __name__ == '__main__':
                          onerror="this.parentElement.innerHTML='<div style=&quot;padding: 20px; text-align: center; color: #999;&quot;>Image not accessible<br><small>${photo.fileName}</small></div>'"
                          loading="lazy">
                     <div class="photo-info">${displayName}</div>
-                    ${dateStr ? `<div class="photo-date">${dateStr}</div>` : ''}
+                    ${dateStr ? `<div class="photo-date">📅 ${dateStr}</div>` : ''}
+                    ${photo.location ? `<div class="photo-location">📍 ${photo.location}</div>` : ''}
+                    ${coordsStr ? `<div class="photo-coords">${coordsStr}</div>` : ''}
                 `;
                 
                 photoList.appendChild(photoItem);
@@ -1245,35 +1559,193 @@ if __name__ == '__main__':
             const encodedPath = encodeURIComponent(photo.path.startsWith('/') ? photo.path : '/' + photo.path);
             
             document.getElementById('lightboxImg').src = `/photo/${encodedPath}`;
-            document.getElementById('lightboxTitle').textContent = photo.path;
-            document.getElementById('lightboxInfo').textContent = `${index + 1} / ${currentPhotos.length}`;
+            
+            // Build title with location info if available
+            let titleText = photo.path;
+            if (photo.location) {
+                titleText = `${photo.location} - ${photo.fileName}`;
+            }
+            document.getElementById('lightboxTitle').textContent = titleText;
+            
+            // Show coordinates and date if available
+            let infoText = `${index + 1} / ${currentPhotos.length}`;
+            if (photo.capturedDate) {
+                const date = new Date(photo.capturedDate);
+                const dateStr = date.toLocaleString('en-US', { 
+                    year: 'numeric', 
+                    month: 'short', 
+                    day: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit'
+                });
+                infoText += ` | 📅 ${dateStr}`;
+            }
+            if (photo.lat && photo.lon) {
+                infoText += ` | 📍 ${photo.lat.toFixed(4)}, ${photo.lon.toFixed(4)}`;
+            }
+            document.getElementById('lightboxInfoText').textContent = infoText;
+            
+            // Load metadata
+            loadPhotoMetadata(photo.path);
+            
             document.getElementById('lightbox').classList.add('show');
+            
+            // Update navigation button states
+            updateLightboxButtons();
             
             // Prevent body scroll
             document.body.style.overflow = 'hidden';
         }
         
+        function loadPhotoMetadata(photoPath) {
+            const metadataContainer = document.getElementById('lightboxMetadata');
+            metadataContainer.innerHTML = '<div class="metadata-loading">Loading metadata...</div>';
+            
+            // Encode the full path - Flask's path converter will handle the slashes
+            const fullPath = photoPath.startsWith('/') ? photoPath : '/' + photoPath;
+            const encodedPath = fullPath.split('/').map(part => encodeURIComponent(part)).join('/');
+            
+            console.log('Loading metadata for:', fullPath);
+            
+            fetch(`/photo_metadata${encodedPath}`)
+                .then(response => response.json())
+                .then(data => {
+                    console.log('Metadata response:', data);
+                    if (data.success && data.metadata) {
+                        renderMetadata(data.metadata);
+                    } else {
+                        metadataContainer.innerHTML = `<div class="metadata-error">No metadata available${data.error ? ': ' + data.error : ''}</div>`;
+                    }
+                })
+                .catch(error => {
+                    console.error('Error loading metadata:', error);
+                    metadataContainer.innerHTML = '<div class="metadata-error">Failed to load metadata</div>';
+                });
+        }
+        
+        function renderMetadata(metadata) {
+            const metadataContainer = document.getElementById('lightboxMetadata');
+            let html = '';
+            
+            // Category order and labels
+            const categories = [
+                { key: 'camera', label: 'Camera Info' },
+                { key: 'settings', label: 'Photo Settings' },
+                { key: 'datetime', label: 'Date & Time' },
+                { key: 'image', label: 'Image Properties' },
+                { key: 'other', label: 'Other Data' }
+            ];
+            
+            categories.forEach(category => {
+                if (metadata[category.key] && Object.keys(metadata[category.key]).length > 0) {
+                    html += `<h3>${category.label}</h3>`;
+                    
+                    Object.entries(metadata[category.key]).forEach(([key, value]) => {
+                        // Skip null or undefined values
+                        if (value === null || value === undefined || value === '') return;
+                        
+                        // Format the key to be more readable
+                        const formattedKey = key
+                            .replace(/([A-Z])/g, ' $1')
+                            .replace(/^./, str => str.toUpperCase())
+                            .trim();
+                        
+                        html += `
+                            <div class="metadata-item">
+                                <span class="metadata-label">${formattedKey}:</span>
+                                <span class="metadata-value">${value}</span>
+                            </div>
+                        `;
+                    });
+                }
+            });
+            
+            if (html === '') {
+                html = '<div class="metadata-error">No metadata available</div>';
+            }
+            
+            metadataContainer.innerHTML = html;
+        }
+        
         function closeLightbox() {
             document.getElementById('lightbox').classList.remove('show');
             document.body.style.overflow = '';
+            // Clear metadata
+            document.getElementById('lightboxMetadata').innerHTML = '<div class="metadata-loading">Loading metadata...</div>';
+        }
+        
+        function updateLightboxButtons() {
+            const prevBtn = document.querySelector('.lightbox-nav.prev');
+            const nextBtn = document.querySelector('.lightbox-nav.next');
+            
+            // Disable prev button at first photo
+            if (currentLightboxIndex === 0) {
+                prevBtn.disabled = true;
+                prevBtn.style.opacity = '0.3';
+                prevBtn.style.cursor = 'not-allowed';
+            } else {
+                prevBtn.disabled = false;
+                prevBtn.style.opacity = '1';
+                prevBtn.style.cursor = 'pointer';
+            }
+            
+            // Disable next button at last photo
+            if (currentLightboxIndex === currentPhotos.length - 1) {
+                nextBtn.disabled = true;
+                nextBtn.style.opacity = '0.3';
+                nextBtn.style.cursor = 'not-allowed';
+            } else {
+                nextBtn.disabled = false;
+                nextBtn.style.opacity = '1';
+                nextBtn.style.cursor = 'pointer';
+            }
         }
         
         function navigateLightbox(direction) {
-            currentLightboxIndex += direction;
+            const newIndex = currentLightboxIndex + direction;
             
-            // Wrap around
-            if (currentLightboxIndex < 0) {
-                currentLightboxIndex = currentPhotos.length - 1;
-            } else if (currentLightboxIndex >= currentPhotos.length) {
-                currentLightboxIndex = 0;
+            // Check boundaries
+            if (newIndex < 0 || newIndex >= currentPhotos.length) {
+                return; // Don't navigate beyond boundaries
             }
+            
+            currentLightboxIndex = newIndex;
             
             const photo = currentPhotos[currentLightboxIndex];
             const encodedPath = encodeURIComponent(photo.path.startsWith('/') ? photo.path : '/' + photo.path);
             
             document.getElementById('lightboxImg').src = `/photo/${encodedPath}`;
-            document.getElementById('lightboxTitle').textContent = photo.fileName;
-            document.getElementById('lightboxInfo').textContent = `${currentLightboxIndex + 1} / ${currentPhotos.length}`;
+            
+            // Build title with location info if available
+            let titleText = photo.path;
+            if (photo.location) {
+                titleText = `${photo.location} - ${photo.fileName}`;
+            }
+            document.getElementById('lightboxTitle').textContent = titleText;
+            
+            // Show coordinates and date if available
+            let infoText = `${currentLightboxIndex + 1} / ${currentPhotos.length}`;
+            if (photo.capturedDate) {
+                const date = new Date(photo.capturedDate);
+                const dateStr = date.toLocaleString('en-US', { 
+                    year: 'numeric', 
+                    month: 'short', 
+                    day: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit'
+                });
+                infoText += ` | 📅 ${dateStr}`;
+            }
+            if (photo.lat && photo.lon) {
+                infoText += ` | 📍 ${photo.lat.toFixed(4)}, ${photo.lon.toFixed(4)}`;
+            }
+            document.getElementById('lightboxInfoText').textContent = infoText;
+            
+            // Load metadata for the new photo
+            loadPhotoMetadata(photo.path);
+            
+            // Update button states
+            updateLightboxButtons();
         }
         
         // Keyboard navigation for lightbox
@@ -1282,23 +1754,25 @@ if __name__ == '__main__':
             if (lightbox.classList.contains('show')) {
                 if (e.key === 'Escape') {
                     closeLightbox();
-                } else if (e.key === 'ArrowLeft') {
+                } else if (e.key === 'ArrowLeft' && currentLightboxIndex > 0) {
                     navigateLightbox(-1);
-                } else if (e.key === 'ArrowRight') {
+                } else if (e.key === 'ArrowRight' && currentLightboxIndex < currentPhotos.length - 1) {
                     navigateLightbox(1);
                 }
             }
         });
         
         // Wrapper function to be called from iframe
-        function showPhotosFromMap(locationName) {
-            console.log('showPhotosFromMap called for:', locationName);
-            const data = window.locationPhotos[locationName];
+        function showPhotosFromMap(markerId) {
+            console.log('showPhotosFromMap called for marker:', markerId);
+            const data = window.locationPhotos[markerId];
             if (data) {
                 console.log('Found photo data:', data);
+                // Extract location name from the data
+                const locationName = data.location || markerId;
                 showPhotos(locationName, data.month, data.photos);
             } else {
-                console.error('No photo data found for location:', locationName);
+                console.error('No photo data found for marker:', markerId);
             }
         }
         
@@ -1643,16 +2117,6 @@ if __name__ == '__main__':
         
         <div id="status" class="status"></div>
         
-        <div id="filterSection" class="filter-section">
-            <div class="filter-title">🔍 Filter by Month</div>
-            <div id="monthFilters" class="month-filters"></div>
-            <div class="filter-actions">
-                <button class="btn-small" onclick="selectAllMonths()">Select All</button>
-                <button class="btn-small" onclick="clearAllMonths()">Clear All</button>
-                <button class="btn btn-secondary" onclick="applyFilter()" style="flex: 1; margin: 0;">Apply Filter & View Map</button>
-            </div>
-        </div>
-        
         <div id="actions" class="actions">
             <button class="btn btn-secondary" onclick="window.open('/map', '_blank')">
                 🗺️ View Map
@@ -1666,38 +2130,6 @@ if __name__ == '__main__':
     <script>
         let statusCheckInterval;
         let allLocations = [];
-        let availableMonths = [];
-        let selectedMonths = new Set();
-        
-        function getMonthColor(month) {
-            const monthName = month.split(' ')[0];
-            const colors = {
-                'January': '#2196f3', 'February': '#9c27b0', 'March': '#4caf50',
-                'April': '#ff9800', 'May': '#f44336', 'June': '#e91e63',
-                'July': '#03a9f4', 'August': '#8bc34a', 'September': '#f5deb3',
-                'October': '#1565c0', 'November': '#c62828', 'December': '#2e7d32'
-            };
-            return colors[monthName] || '#999';
-        }
-        
-        function sortMonths(months) {
-            const monthOrder = {
-                'January': 1, 'February': 2, 'March': 3, 'April': 4,
-                'May': 5, 'June': 6, 'July': 7, 'August': 8,
-                'September': 9, 'October': 10, 'November': 11, 'December': 12
-            };
-            
-            return months.sort((a, b) => {
-                const [monthA, yearA] = a.split(' ');
-                const [monthB, yearB] = b.split(' ');
-                
-                // Sort by year descending, then by month descending
-                if (yearA !== yearB) {
-                    return yearB - yearA;
-                }
-                return monthOrder[monthB] - monthOrder[monthA];
-            });
-        }
         
         function togglePathInput() {
             const useExisting = document.getElementById('useExistingCsv').checked;
@@ -1737,7 +2169,6 @@ if __name__ == '__main__':
             
             document.getElementById('extractBtn').disabled = true;
             document.getElementById('actions').classList.remove('show');
-            document.getElementById('filterSection').classList.remove('show');
             
             fetch('/extract', {
                 method: 'POST',
@@ -1771,7 +2202,15 @@ if __name__ == '__main__':
                 .then(response => response.json())
                 .then(data => {
                     if (data.running) {
-                        showStatus('info', '<span class="spinner"></span>' + data.progress);
+                        let progressMsg = data.progress;
+                        
+                        // Add file progress if in scanning phase
+                        if (data.current_step === 'scanning' && data.total_files > 0) {
+                            const percent = Math.round((data.files_scanned / data.total_files) * 100);
+                            progressMsg = `${data.progress}<br><span style="font-size: 0.9em;">📄 Scanned ${data.files_scanned} / ${data.total_files} files (${percent}%)</span>`;
+                        }
+                        
+                        showStatus('info', '<span class="spinner"></span>' + progressMsg);
                     } else if (data.complete) {
                         clearInterval(statusCheckInterval);
                         const duration = data.duration ? formatDuration(data.duration) : '';
@@ -1815,11 +2254,6 @@ if __name__ == '__main__':
                     }
                     
                     allLocations = data.locations;
-                    availableMonths = sortMonths(data.months.slice());
-                    selectedMonths = new Set(availableMonths);
-                    
-                    renderMonthFilters();
-                    document.getElementById('filterSection').classList.add('show');
                     
                     // Keep the completion message with timing if provided, otherwise show default
                     if (completionMessage) {
@@ -1845,110 +2279,6 @@ if __name__ == '__main__':
                     showStatus('error', 'Error loading data: ' + error.message + '. Please run extraction first.');
                     document.getElementById('extractBtn').disabled = false;
                 });
-        }
-        
-        function renderMonthFilters() {
-            const container = document.getElementById('monthFilters');
-            container.innerHTML = '';
-            
-            availableMonths.forEach(month => {
-                const tag = document.createElement('div');
-                tag.className = 'month-tag selected';
-                tag.textContent = month;
-                const color = getMonthColor(month);
-                tag.style.backgroundColor = color + '20';
-                tag.style.color = '#333';
-                tag.style.borderColor = color;
-                tag.style.fontWeight = '600';
-                tag.onclick = () => toggleMonth(month, tag);
-                container.appendChild(tag);
-            });
-        }
-        
-        function toggleMonth(month, element) {
-            const color = getMonthColor(month);
-            if (selectedMonths.has(month)) {
-                selectedMonths.delete(month);
-                element.classList.remove('selected');
-                element.style.backgroundColor = 'white';
-                element.style.color = '#666';
-                element.style.borderColor = '#ddd';
-                element.style.fontWeight = 'normal';
-            } else {
-                selectedMonths.add(month);
-                element.classList.add('selected');
-                element.style.backgroundColor = color + '20';
-                element.style.color = '#333';
-                element.style.borderColor = color;
-                element.style.fontWeight = '600';
-            }
-        }
-        
-        function selectAllMonths() {
-            selectedMonths = new Set(availableMonths);
-            document.querySelectorAll('.month-tag').forEach(tag => {
-                const month = tag.textContent;
-                const color = getMonthColor(month);
-                tag.classList.add('selected');
-                tag.style.backgroundColor = color + '20';
-                tag.style.color = '#333';
-                tag.style.borderColor = color;
-                tag.style.fontWeight = '600';
-            });
-        }
-        
-        function clearAllMonths() {
-            selectedMonths.clear();
-            document.querySelectorAll('.month-tag').forEach(tag => {
-                tag.classList.remove('selected');
-                tag.style.backgroundColor = 'white';
-                tag.style.color = '#666';
-                tag.style.borderColor = '#ddd';
-                tag.style.fontWeight = 'normal';
-            });
-        }
-        
-        function applyFilter() {
-            if (selectedMonths.size === 0) {
-                showStatus('error', 'Please select at least one month');
-                return;
-            }
-            
-            // Filter locations by selected months
-            const filteredLocations = allLocations.filter(loc => 
-                selectedMonths.has(loc.month)
-            );
-            
-            if (filteredLocations.length === 0) {
-                showStatus('error', 'No locations found for selected months');
-                return;
-            }
-            
-            // Generate filtered map
-            showStatus('info', '<span class="spinner"></span>Generating filtered map...');
-            
-            fetch('/generate_filtered_map', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({ 
-                    locations: filteredLocations,
-                    months: Array.from(selectedMonths)
-                })
-            })
-            .then(response => response.json())
-            .then(data => {
-                if (data.success) {
-                    showStatus('success', '✅ Filtered map generated!');
-                    window.open('/filtered_map', '_blank');
-                } else {
-                    showStatus('error', 'Error generating filtered map');
-                }
-            })
-            .catch(error => {
-                showStatus('error', 'Error: ' + error.message);
-            });
         }
         
         function showStatus(type, message) {
