@@ -2,12 +2,12 @@
 
 from datetime import datetime
 from collections import defaultdict, Counter
+import math
 
 from .exif_handler import (
     get_exif_data, get_gps_info, get_lat_lon,
     get_date_from_exif, get_date_from_filename
 )
-from .geocoding import get_location_from_coordinates, normalize_location
 from .file_scanner import collect_media_files
 from .cache import ExtractionCache
 
@@ -15,11 +15,11 @@ from .cache import ExtractionCache
 class LocationExtractor:
     """Main class for extracting location data from media files."""
     
-    def __init__(self, geolocator, progress_callback=None, use_cache=True, cache_file='.extraction_cache.json'):
+    def __init__(self, geolocator=None, progress_callback=None, use_cache=True, cache_file='.extraction_cache.json'):
         """Initialize the extractor.
         
         Args:
-            geolocator: Geocoding service instance
+            geolocator: Geocoding service instance (optional, not used in direct mode)
             progress_callback: Optional callback function(scanned, total)
             use_cache: Whether to use file-based caching (default True)
             cache_file: Path to cache file (default .extraction_cache.json)
@@ -28,10 +28,10 @@ class LocationExtractor:
         self.progress_callback = progress_callback
         self.use_cache = use_cache
         self.extraction_cache = ExtractionCache(cache_file) if use_cache else None
-        self.geocoding_cache = {}
-        self.cache_coords = defaultdict(list)
+        self.clusters = []  # List of coordinate clusters
         self.cache_hits = 0
         self.cache_misses = 0
+        self.cluster_radius_km = 10  # 10km clustering radius
         
     def process_files(self, folder_paths):
         """Process all media files and extract location data.
@@ -40,7 +40,7 @@ class LocationExtractor:
             folder_paths: Single path string or list of path strings
             
         Returns:
-            Dictionary of location data organized by month and location
+            Dictionary of location data organized by month and cluster
         """
         # Collect all media files
         media_files = collect_media_files(folder_paths)
@@ -54,7 +54,7 @@ class LocationExtractor:
         # Process each file
         location_data = defaultdict(
             lambda: defaultdict(
-                lambda: {'folders': set(), 'coords': [], 'photos': []}
+                lambda: {'folders': set(), 'coords': [], 'photos': [], 'dates': []}
             )
         )
         
@@ -73,10 +73,11 @@ class LocationExtractor:
             try:
                 result = self._process_single_file(file_path)
                 if result:
-                    month, location, lat, lon, folder, photo_path = result
-                    location_data[month][location]['folders'].add(folder)
-                    location_data[month][location]['coords'].append((lat, lon))
-                    location_data[month][location]['photos'].append(photo_path)
+                    month, cluster_id, lat, lon, folder, photo_path, date_obj = result
+                    location_data[month][cluster_id]['folders'].add(folder)
+                    location_data[month][cluster_id]['coords'].append((lat, lon))
+                    location_data[month][cluster_id]['photos'].append(photo_path)
+                    location_data[month][cluster_id]['dates'].append(date_obj)
                     with_location += 1
                     processed += 1
                 else:
@@ -101,11 +102,8 @@ class LocationExtractor:
             print(f"Cache hits: {self.cache_hits} | Cache misses: {self.cache_misses}")
             cache_ratio = (self.cache_hits / (self.cache_hits + self.cache_misses) * 100) if (self.cache_hits + self.cache_misses) > 0 else 0
             print(f"Cache hit rate: {cache_ratio:.1f}%")
-        print(f"Unique geocoding regions: {len(self.geocoding_cache)}")
+        print(f"Total clusters created: {len(self.clusters)}")
         print(f"{'-' * 60}\n")
-        
-        # Refine locations based on photo density
-        location_data = self._refine_locations(location_data)
         
         return location_data
     
@@ -113,23 +111,32 @@ class LocationExtractor:
         """Process a single file and extract location data.
         
         Returns:
-            Tuple of (month, location, lat, lon, folder, photo_path) or None
+            Tuple of (month, cluster_id, lat, lon, folder, photo_path, date_obj) or None
         """
         # Check file cache first
         if self.extraction_cache:
             cached_data = self.extraction_cache.get_file_data(file_path)
             if cached_data:
                 self.cache_hits += 1
-                # Update cache_coords for refinement
                 lat, lon = cached_data['lat'], cached_data['lon']
-                cache_key = (round(lat * 2) / 2, round(lon * 2) / 2)
-                self.cache_coords[cache_key].append((lat, lon))
+                cluster_id = cached_data.get('cluster_id')
+                
+                # If no cluster_id in cache, assign one
+                if not cluster_id:
+                    cluster_id = self._find_or_create_cluster(lat, lon)
+                    # Update cache with cluster_id
+                    cached_data['cluster_id'] = cluster_id
+                    if self.extraction_cache:
+                        self.extraction_cache.set_file_data(file_path, cached_data)
+                
+                date_obj = datetime.fromisoformat(cached_data['date']) if cached_data.get('date') else None
                 return (
                     cached_data['month'],
-                    cached_data['location'],
+                    cluster_id,
                     lat, lon,
                     cached_data['folder'],
-                    cached_data['photo_path']
+                    cached_data['photo_path'],
+                    date_obj
                 )
         
         self.cache_misses += 1
@@ -153,10 +160,8 @@ class LocationExtractor:
             # Use file modification time as last resort
             date_obj = datetime.fromtimestamp(file_path.stat().st_mtime)
         
-        # Get location using cache
-        location = self._get_cached_location(lat, lon)
-        if not location:
-            return None
+        # Find or create cluster for this coordinate
+        cluster_id = self._find_or_create_cluster(lat, lon)
         
         month = date_obj.strftime('%B %Y')
         folder = str(file_path.parent)
@@ -166,7 +171,7 @@ class LocationExtractor:
         if self.extraction_cache:
             self.extraction_cache.set_file_data(file_path, {
                 'month': month,
-                'location': location,
+                'cluster_id': cluster_id,
                 'lat': lat,
                 'lon': lon,
                 'folder': folder,
@@ -174,104 +179,62 @@ class LocationExtractor:
                 'date': date_obj.isoformat() if date_obj else None
             })
         
-        return (month, location, lat, lon, folder, photo_path)
+        return (month, cluster_id, lat, lon, folder, photo_path, date_obj)
     
-    def _get_cached_location(self, lat, lon):
-        """Get location from coordinates using cache."""
-        # Round coordinates for caching (to nearest 0.5 degree ~ 50km)
-        cache_key = (round(lat * 2) / 2, round(lon * 2) / 2)
+    def _haversine_distance(self, lat1, lon1, lat2, lon2):
+        """Calculate distance between two points in kilometers using Haversine formula."""
+        # Earth radius in kilometers
+        R = 6371.0
         
-        # Store coordinates for this cache region
-        self.cache_coords[cache_key].append((lat, lon))
+        # Convert to radians
+        lat1_rad = math.radians(lat1)
+        lon1_rad = math.radians(lon1)
+        lat2_rad = math.radians(lat2)
+        lon2_rad = math.radians(lon2)
         
-        # Check persistent cache first
-        if self.extraction_cache:
-            cached_location = self.extraction_cache.get_geocoding(lat, lon, precision=1)
-            if cached_location:
-                location = cached_location['location']
-                self.geocoding_cache[cache_key] = location
-                return location
+        # Haversine formula
+        dlat = lat2_rad - lat1_rad
+        dlon = lon2_rad - lon1_rad
+        a = math.sin(dlat / 2)**2 + math.cos(lat1_rad) * math.cos(lat2_rad) * math.sin(dlon / 2)**2
+        c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+        distance = R * c
         
-        # Check in-memory cache
-        if cache_key in self.geocoding_cache:
-            return self.geocoding_cache[cache_key]
-        
-        # First time seeing this region - geocode it
-        location = get_location_from_coordinates(lat, lon, self.geolocator)
-        location = normalize_location(location)
-        self.geocoding_cache[cache_key] = location
-        
-        # Store in persistent cache
-        if self.extraction_cache:
-            self.extraction_cache.set_geocoding(lat, lon, location, precision=1)
-        
-        return location
+        return distance
     
-    def _refine_locations(self, location_data):
-        """Refine locations based on photo density clustering."""
-        print("Refining locations based on photo density...")
+    def _find_or_create_cluster(self, lat, lon):
+        """Find existing cluster within radius or create new one.
         
-        location_updates = {}
-        
-        for cache_key, coords_list in self.cache_coords.items():
-            if len(coords_list) <= 1:
-                continue
+        Args:
+            lat: Latitude
+            lon: Longitude
             
-            # Group coordinates by 0.01 degree (about 1km) to find clusters
-            coord_clusters = Counter()
-            for lat, lon in coords_list:
-                cluster_key = (round(lat, 2), round(lon, 2))
-                coord_clusters[cluster_key] += 1
+        Returns:
+            Cluster ID (string)
+        """
+        # Check if coordinate falls within existing cluster
+        for cluster in self.clusters:
+            cluster_lat, cluster_lon = cluster['center']
+            distance = self._haversine_distance(lat, lon, cluster_lat, cluster_lon)
             
-            if not coord_clusters:
-                continue
-            
-            # Get the most common cluster
-            most_common_cluster, count = coord_clusters.most_common(1)[0]
-            
-            # Check if we should re-geocode
-            first_coord = coords_list[0]
-            first_cluster = (round(first_coord[0], 2), round(first_coord[1], 2))
-            
-            if most_common_cluster != first_cluster and count > len(coords_list) * 0.3:
-                # Re-geocode if most common cluster has 30%+ of photos
-                new_location = get_location_from_coordinates(
-                    most_common_cluster[0], most_common_cluster[1], 
-                    self.geolocator
-                )
-                new_location = normalize_location(new_location)
+            if distance <= self.cluster_radius_km:
+                # Add to existing cluster and update center (weighted average)
+                cluster['coords'].append((lat, lon))
+                cluster['count'] += 1
                 
-                # Get the old location from our geocoding cache
-                old_location = self.geocoding_cache.get(cache_key)
-                if new_location and old_location and new_location != old_location:
-                    location_updates[old_location] = new_location
-                    # Update cache with new location
-                    self.geocoding_cache[cache_key] = new_location
-                    if self.extraction_cache:
-                        self.extraction_cache.set_geocoding(
-                            most_common_cluster[0], most_common_cluster[1], 
-                            new_location, precision=1
-                        )
-                    print(f"  Updated {cache_key}: {old_location} -> {new_location} "
-                          f"(based on {count}/{len(coords_list)} photos)")
+                # Recalculate center as average of all coordinates
+                avg_lat = sum(c[0] for c in cluster['coords']) / len(cluster['coords'])
+                avg_lon = sum(c[1] for c in cluster['coords']) / len(cluster['coords'])
+                cluster['center'] = (avg_lat, avg_lon)
+                
+                return cluster['id']
         
-        # Apply location updates
-        if location_updates:
-            print("\nApplying location updates to data...")
-            updated_location_data = defaultdict(
-                lambda: defaultdict(
-                    lambda: {'folders': set(), 'coords': [], 'photos': []}
-                )
-            )
-            
-            for month, locations_dict in location_data.items():
-                for old_location, data in locations_dict.items():
-                    new_location = location_updates.get(old_location, old_location)
-                    updated_location_data[month][new_location]['folders'].update(data['folders'])
-                    updated_location_data[month][new_location]['coords'].extend(data['coords'])
-                    updated_location_data[month][new_location]['photos'].extend(data['photos'])
-            
-            location_data = updated_location_data
+        # No existing cluster found - create new one
+        cluster_id = f"cluster_{len(self.clusters)}"
+        self.clusters.append({
+            'id': cluster_id,
+            'center': (lat, lon),
+            'coords': [(lat, lon)],
+            'count': 1
+        })
         
-        print(f"{'-' * 60}\n")
-        return location_data
+        return cluster_id

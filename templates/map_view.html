@@ -554,6 +554,15 @@
             </div>
             <div class="photo-count" id="photoCount">
                 <span id="photoCountText">0 photos</span>
+                <div class="sort-controls">
+                    <label for="sortSelect" style="font-size: 0.85em;">Sort:</label>
+                    <select id="sortSelect" onchange="sortPhotos()">
+                        <option value="none">None</option>
+                        <option value="date-desc">Date (Newest)</option>
+                        <option value="date-asc">Date (Oldest)</option>
+                        <option value="name">Name</option>
+                    </select>
+                </div>
             </div>
             <div class="photo-list single-column" id="photoList"></div>
         </div>
@@ -942,17 +951,33 @@
         function sortPhotos() {
             const sortValue = document.getElementById('sortSelect').value;
             
-            if (sortValue === 'name') {
+            if (sortValue === 'none') {
+                // Reset to original order
+                currentPhotos.sort((a, b) => a.index - b.index);
+            } else if (sortValue === 'name') {
                 currentPhotos.sort((a, b) => a.fileName.localeCompare(b.fileName));
             } else if (sortValue === 'date-asc' || sortValue === 'date-desc') {
                 currentPhotos.sort((a, b) => {
-                    const dateA = extractDateFromFilename(a.fileName);
-                    const dateB = extractDateFromFilename(b.fileName);
+                    // Use EXIF capturedDate if available, otherwise extract from filename
+                    let dateA = a.capturedDate;
+                    let dateB = b.capturedDate;
                     
+                    // If no EXIF date, try filename
+                    if (!dateA) {
+                        const filenameDate = extractDateFromFilename(a.fileName);
+                        dateA = filenameDate ? filenameDate : null;
+                    }
+                    if (!dateB) {
+                        const filenameDate = extractDateFromFilename(b.fileName);
+                        dateB = filenameDate ? filenameDate : null;
+                    }
+                    
+                    // Handle missing dates
                     if (!dateA && !dateB) return 0;
-                    if (!dateA) return 1;
+                    if (!dateA) return 1;  // Put photos without dates at the end
                     if (!dateB) return -1;
                     
+                    // Compare dates (ISO format works for both EXIF dates and YYYY-MM-DD)
                     const comparison = dateA.localeCompare(dateB);
                     return sortValue === 'date-asc' ? comparison : -comparison;
                 });
@@ -1201,6 +1226,126 @@
                 showPhotos(locationName, data.month, data.photos);
             } else {
                 console.error('No photo data found for marker:', markerId);
+            }
+        }
+        
+        // Handle marker click - geocode and show photos
+        window.handleMarkerClick = function(markerId) {
+            console.log('handleMarkerClick called for marker:', markerId);
+            
+            const data = window.locationPhotos[markerId];
+            if (!data) {
+                console.error('No photo data found for marker:', markerId);
+                console.log('Available markers:', Object.keys(window.locationPhotos));
+                return;
+            }
+            
+            console.log('Found photo data:', data);
+            
+            // Check if location needs geocoding
+            if (data.location && data.location.includes('Cluster at')) {
+                console.log('Geocoding cluster:', data.cluster_id);
+                
+                // Show photos immediately with current location
+                showPhotos(data.location, data.month, data.photos);
+                
+                // Geocode in background
+                fetch('/geocode_cluster', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        cluster_id: data.cluster_id,
+                        lat: data.lat,
+                        lon: data.lon,
+                        month: data.month.split(',')[0].trim()
+                    })
+                })
+                .then(response => response.json())
+                .then(result => {
+                    if (result.success) {
+                        console.log('Geocoded location:', result.location);
+                        // Update the location display in the photo panel
+                        const locationElem = document.getElementById('panelLocation');
+                        if (locationElem) {
+                            locationElem.textContent = result.location;
+                        }
+                        // Update in global data
+                        window.locationPhotos[markerId].location = result.location;
+                        
+                        // Update marker popup and tooltip in the map iframe
+                        updateMarkerLocation(markerId, result.location, data.lat, data.lon);
+                    }
+                })
+                .catch(err => console.error('Geocoding error:', err));
+            } else {
+                // Location already known, just show photos
+                showPhotos(data.location, data.month, data.photos);
+            }
+        };
+        
+        // Update marker location after geocoding
+        function updateMarkerLocation(markerId, locationName, lat, lon) {
+            console.log('Updating marker popup for:', markerId, locationName);
+            
+            // Update allLocations array if it exists (for next map regeneration)
+            if (window.allLocations) {
+                window.allLocations.forEach(loc => {
+                    if (loc.location && loc.location.includes('Cluster at') && 
+                        Math.abs(loc.latitude - lat) < 0.001 && 
+                        Math.abs(loc.longitude - lon) < 0.001) {
+                        loc.location = locationName;
+                    }
+                });
+            }
+            
+            // Try to update the popup in the Folium iframe
+            try {
+                const mapContainer = document.getElementById('map');
+                if (!mapContainer) return;
+                
+                // Find the iframe created by Folium
+                const iframe = mapContainer.querySelector('iframe');
+                if (!iframe) return;
+                
+                const iframeDoc = iframe.contentDocument || iframe.contentWindow.document;
+                if (!iframeDoc) return;
+                
+                // Find all popup content divs
+                const popupContents = iframeDoc.querySelectorAll('.leaflet-popup-content');
+                popupContents.forEach(popup => {
+                    const heading = popup.querySelector('h4');
+                    if (heading && heading.textContent.includes('Cluster at')) {
+                        const coordMatch = heading.textContent.match(/\(([0-9.]+),\s*([0-9.]+)\)/);
+                        if (coordMatch) {
+                            const popupLat = parseFloat(coordMatch[1]);
+                            const popupLon = parseFloat(coordMatch[2]);
+                            // Check if this is the marker we geocoded
+                            if (Math.abs(popupLat - lat) < 0.001 && Math.abs(popupLon - lon) < 0.001) {
+                                heading.innerHTML = '📍 ' + locationName;
+                                console.log('Popup updated successfully');
+                            }
+                        }
+                    }
+                });
+                
+                // Also update tooltips if visible
+                const tooltips = iframeDoc.querySelectorAll('.leaflet-tooltip');
+                tooltips.forEach(tooltip => {
+                    if (tooltip.textContent.includes('Cluster at')) {
+                        const coordMatch = tooltip.textContent.match(/\(([0-9.]+),\s*([0-9.]+)\)/);
+                        if (coordMatch) {
+                            const tooltipLat = parseFloat(coordMatch[1]);
+                            const tooltipLon = parseFloat(coordMatch[2]);
+                            if (Math.abs(tooltipLat - lat) < 0.001 && Math.abs(tooltipLon - lon) < 0.001) {
+                                tooltip.textContent = locationName;
+                                console.log('Tooltip updated successfully');
+                            }
+                        }
+                    }
+                });
+                
+            } catch (e) {
+                console.log('Could not update popup/tooltip:', e.message);
             }
         }
         

@@ -111,47 +111,57 @@ def run_extraction(paths):
                     reader = csv.DictReader(f)
                     for row in reader:
                         month = row['month']
-                        location = row['location']
+                        # Support both old 'location' and new 'cluster_id' formats
+                        cluster_id = row.get('cluster_id', row.get('location', 'unknown'))
                         if month not in existing_data:
                             existing_data[month] = {}
-                        if location not in existing_data[month]:
-                            existing_data[month][location] = {
+                        if cluster_id not in existing_data[month]:
+                            existing_data[month][cluster_id] = {
                                 'coords': [],
                                 'folders': set(),
-                                'photos': []
+                                'photos': [],
+                                'dates': []
                             }
-                        existing_data[month][location]['coords'].append(
+                        existing_data[month][cluster_id]['coords'].append(
                             (float(row['latitude']), float(row['longitude']))
                         )
-                        existing_data[month][location]['folders'].update(
-                            row['folder_paths'].split('|')
-                        )
-                        existing_data[month][location]['photos'].extend(
-                            row['photos'].split('|')
-                        )
+                        folder_paths = row.get('folder_paths', '')
+                        if folder_paths:
+                            existing_data[month][cluster_id]['folders'].update(
+                                folder_paths.split('\n')
+                            )
+                        photo_paths = row.get('photos', '')
+                        if photo_paths:
+                            existing_data[month][cluster_id]['photos'].extend(
+                                photo_paths.split('\n')
+                            )
             except Exception as e:
                 update_progress(f'⚠️  Could not load existing data: {str(e)}')
         
         # Merge new data with existing data
         merged_data = existing_data.copy()
-        for month, locations in location_data.items():
+        for month, clusters in location_data.items():
             if month not in merged_data:
                 merged_data[month] = {}
-            for location, data in locations.items():
-                if location not in merged_data[month]:
-                    merged_data[month][location] = {
+            for cluster_id, data in clusters.items():
+                if cluster_id not in merged_data[month]:
+                    merged_data[month][cluster_id] = {
                         'coords': [],
                         'folders': set(),
-                        'photos': []
+                        'photos': [],
+                        'dates': []
                     }
                 # Merge coordinates, folders, and photos
-                merged_data[month][location]['coords'].extend(data['coords'])
-                merged_data[month][location]['folders'].update(data['folders'])
+                merged_data[month][cluster_id]['coords'].extend(data['coords'])
+                merged_data[month][cluster_id]['folders'].update(data['folders'])
                 # Avoid duplicate photos
-                existing_photos = set(merged_data[month][location]['photos'])
+                existing_photos = set(merged_data[month][cluster_id]['photos'])
                 for photo in data['photos']:
                     if photo not in existing_photos:
-                        merged_data[month][location]['photos'].append(photo)
+                        merged_data[month][cluster_id]['photos'].append(photo)
+                # Merge dates if available
+                if 'dates' in data:
+                    merged_data[month][cluster_id]['dates'].extend(data['dates'])
         
         update_progress(f'📝 Writing CSV with {len(merged_data)} months')
         write_location_csv(merged_data, str(output_file))
@@ -252,7 +262,7 @@ def view_map():
 
 @app.route('/locations')
 def get_locations():
-    """Get all locations from CSV with photo metadata from cache."""
+    """Get all clusters from CSV with photo metadata from cache."""
     csv_file = Path(__file__).parent / 'travel_locations.csv'
     cache_file = Path(__file__).parent / '.extraction_cache.json'
     
@@ -293,20 +303,24 @@ def get_locations():
                     photo_data = {'path': photo_path}
                     if photo_path in photo_cache:
                         cached = photo_cache[photo_path]
-                        photo_data['location'] = cached.get('location')
+                        photo_data['cluster_id'] = cached.get('cluster_id')
                         photo_data['lat'] = cached.get('lat')
                         photo_data['lon'] = cached.get('lon')
                         photo_data['date'] = cached.get('date')
                     enriched_photos.append(photo_data)
                 
+                # Use cluster_id if available, otherwise fall back to 'location' for backwards compatibility
+                cluster_id = row.get('cluster_id', row.get('location', f'cluster_unknown'))
+                
                 locations.append({
                     'month': row['month'],
-                    'location': row['location'],
+                    'cluster_id': cluster_id,
+                    'location': f"Cluster at ({lat:.4f}, {lon:.4f})",  # Display name
                     'latitude': lat,
                     'longitude': lon,
                     'folders': row['folder_paths'].split('\n') if row['folder_paths'] else [],
                     'photo_count': len(photos),
-                    'photos': enriched_photos  # Now includes location metadata
+                    'photos': enriched_photos  # Now includes cluster metadata
                 })
                 months.add(row['month'])
     
@@ -347,6 +361,82 @@ def get_photo_metadata(photo_path):
             return jsonify({'success': False, 'error': 'No metadata found in image'})
     except Exception as e:
         print(f"[METADATA] Error: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)})
+
+
+@app.route('/geocode_cluster', methods=['POST'])
+def geocode_cluster():
+    """Reverse geocode a cluster location and save it."""
+    try:
+        data = request.json
+        cluster_id = data.get('cluster_id')
+        lat = data.get('lat')
+        lon = data.get('lon')
+        month = data.get('month')
+        
+        if not all([cluster_id, lat, lon, month]):
+            return jsonify({'success': False, 'error': 'Missing required parameters'})
+        
+        # Import geocoding function
+        from lib.geocoding import get_location_from_coordinates, normalize_location
+        from geopy.geocoders import Nominatim
+        
+        # Create geolocator
+        geolocator = Nominatim(user_agent="year_recap_cluster_geocoder")
+        
+        # Get location name
+        location_name = get_location_from_coordinates(lat, lon, geolocator)
+        location_name = normalize_location(location_name)
+        
+        if not location_name:
+            return jsonify({'success': False, 'error': 'Could not geocode location'})
+        
+        # Save to cache
+        cache_file = Path(__file__).parent / '.extraction_cache.json'
+        if cache_file.exists():
+            from lib.cache import ExtractionCache
+            cache = ExtractionCache(str(cache_file))
+            
+            # Update all files in this cluster with the location name
+            for file_key, file_data in cache.cache.get('files', {}).items():
+                cached_cluster = file_data.get('data', {}).get('cluster_id')
+                if cached_cluster == cluster_id:
+                    file_data['data']['location_name'] = location_name
+            
+            cache.save()
+        
+        # Update CSV file
+        csv_file = Path(__file__).parent / 'travel_locations.csv'
+        if csv_file.exists():
+            import csv
+            import tempfile
+            
+            # Read and update CSV
+            rows = []
+            with open(csv_file, 'r', encoding='utf-8') as f:
+                reader = csv.DictReader(f)
+                fieldnames = reader.fieldnames
+                
+                # Add location_name field if not present
+                if 'location_name' not in fieldnames:
+                    fieldnames = list(fieldnames) + ['location_name']
+                
+                for row in reader:
+                    if row['cluster_id'] == cluster_id and row['month'] == month:
+                        row['location_name'] = location_name
+                    rows.append(row)
+            
+            # Write back
+            with open(csv_file, 'w', newline='', encoding='utf-8') as f:
+                writer = csv.DictWriter(f, fieldnames=fieldnames)
+                writer.writeheader()
+                writer.writerows(rows)
+        
+        return jsonify({'success': True, 'location': location_name})
+        
+    except Exception as e:
         import traceback
         traceback.print_exc()
         return jsonify({'success': False, 'error': str(e)})
@@ -454,6 +544,7 @@ def generate_filtered_map():
         marker_index = 0
         for (lat, lon), loc_list in coord_data.items():
             location_name = loc_list[0]['location']
+            cluster_id = loc_list[0].get('cluster_id', f'cluster_unknown_{marker_index}')
             all_photos = []
             for loc in loc_list:
                 all_photos.extend(loc.get('photos', []))
@@ -463,7 +554,10 @@ def generate_filtered_map():
             photo_data_js[marker_id] = {
                 'photos': all_photos,
                 'month': ', '.join(sorted(set(loc['month'] for loc in loc_list))),
-                'location': location_name
+                'location': location_name,
+                'cluster_id': cluster_id,
+                'lat': lat,
+                'lon': lon
             }
             marker_index += 1
         
@@ -473,7 +567,7 @@ def generate_filtered_map():
         # Add markers
         for (lat, lon), loc_list in coord_data.items():
             months = set(loc['month'] for loc in loc_list)
-            location_name = loc_list[0]['location']
+            cluster_display = loc_list[0].get('location', f"Location at ({lat:.4f}, {lon:.4f})")
             total_photos = sum(loc.get('photo_count', 0) for loc in loc_list)
             all_photos = []
             for loc in loc_list:
@@ -488,7 +582,7 @@ def generate_filtered_map():
             
             popup_html = f"""
             <div style="font-family: Arial; font-size: 12px; min-width: 200px;">
-                <h4 style="margin: 0 0 10px 0;">{location_name}</h4>
+                <h4 style="margin: 0 0 10px 0;">📍 {cluster_display}</h4>
                 <b>Visited in:</b><br>
                 {'<br>'.join(sorted(months))}<br><br>
                 <div style="font-size: 14px; margin: 10px 0;">
@@ -496,28 +590,27 @@ def generate_filtered_map():
                     <span style="font-weight: bold; margin-left: 5px;">{total_photos}</span>
                     <span style="color: #666; margin-left: 3px;">photo{'s' if total_photos != 1 else ''}</span>
                 </div>
-                <button onclick="parent.showPhotosFromMap('{marker_id}')" 
-                        style="width: 100%; padding: 8px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); 
-                               color: white; border: none; border-radius: 4px; cursor: pointer; font-weight: 600;">
-                    View Photos
-                </button>
             </div>
             """
             
-            # Add marker with custom icon showing photo count
+            # Get cluster_id for this marker
+            cluster_id = loc_list[0].get('cluster_id', f'cluster_unknown_{marker_index}')
+            
+            # Add marker with custom icon showing photo count and onclick handler
             icon_html = f"""
-            <div style="position: relative; text-align: center; width: 40px; height: 50px;">
+            <div onclick="(window.parent.handleMarkerClick || window.top.handleMarkerClick)('{marker_id}')" 
+                 style="position: relative; text-align: center; width: 40px; height: 50px; cursor: pointer;">
                 <div style="position: absolute; top: 0; left: 50%; transform: translateX(-50%);
                             width: 35px; height: 35px; border-radius: 50% 50% 50% 0;
                             background: {color}; transform: translateX(-50%) rotate(-45deg);
                             box-shadow: 0 3px 6px rgba(0,0,0,0.4); border: 2px solid white;">
                 </div>
                 <i class="fa fa-camera" style="position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
-                                              font-size: 18px; color: white; z-index: 1;"></i>
+                                              font-size: 18px; color: white; z-index: 1; pointer-events: none;"></i>
                 <div style="position: absolute; top: 38px; left: 50%; transform: translateX(-50%); 
                             background: white; color: {color}; font-weight: bold; font-size: 11px;
                             padding: 2px 6px; border-radius: 10px; border: 2px solid {color};
-                            white-space: nowrap; box-shadow: 0 2px 4px rgba(0,0,0,0.3); z-index: 2;">
+                            white-space: nowrap; box-shadow: 0 2px 4px rgba(0,0,0,0.3); z-index: 2; pointer-events: none;">
                     {total_photos}
                 </div>
             </div>
@@ -526,23 +619,130 @@ def generate_filtered_map():
             folium.Marker(
                 location=[lat, lon],
                 popup=folium.Popup(popup_html, max_width=300),
-                tooltip=location_name,
+                tooltip=cluster_display,
                 icon=folium.DivIcon(html=icon_html, icon_size=(40, 60), icon_anchor=(20, 50))
             ).add_to(m)
         
         # Return map HTML directly with photo data
         map_html = m._repr_html_()
         
-        # Inject photo data and click handler
+        # Inject photo data, click handler, and zoom-based marker styling
         enhanced_html = f"""
+        <style>
+        /* Dot style for zoomed out view */
+        .marker-dot {{
+            width: 10px !important;
+            height: 10px !important;
+            border-radius: 50% !important;
+            margin: -5px 0 0 -5px !important;
+            padding: 0 !important;
+            border: 2px solid white !important;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.4) !important;
+            overflow: hidden !important;
+        }}
+        .marker-dot * {{
+            display: none !important;
+        }}
+        </style>
         <script>
-        window.locationPhotos = {photo_data_json};
+        // Store photo data indexed by marker ID - expose to parent window
+        (function() {{
+            const photoData = {photo_data_json};
+            
+            // Try to access parent window
+            try {{
+                if (window.parent && window.parent !== window) {{
+                    // We're in an iframe, store data in parent
+                    if (!window.parent.locationPhotos) {{
+                        window.parent.locationPhotos = {{}};
+                    }}
+                    Object.assign(window.parent.locationPhotos, photoData);
+                    console.log('Photo data stored in parent window');
+                }} else {{
+                    // We're in the main window
+                    if (!window.locationPhotos) {{
+                        window.locationPhotos = {{}};
+                    }}
+                    Object.assign(window.locationPhotos, photoData);
+                }}
+            }} catch (e) {{
+                console.error('Error storing photo data:', e);
+                // Fallback to current window
+                if (!window.locationPhotos) {{
+                    window.locationPhotos = {{}};
+                }}
+                Object.assign(window.locationPhotos, photoData);
+            }}
+        }})();
+        
         window.showPhotosCallback = function(location) {{
             const data = window.locationPhotos[location];
             if (data && window.parent && window.parent.showPhotos) {{
                 window.parent.showPhotos(location, data.month, data.photos);
             }}
         }};
+        
+        // Function to get Leaflet map instance
+        function getLeafletMap() {{
+            // Try multiple methods to find the map
+            if (typeof L !== 'undefined') {{
+                // Method 1: Check for map in global scope
+                for (let key in window) {{
+                    if (window[key] instanceof L.Map) {{
+                        return window[key];
+                    }}
+                }}
+                
+                // Method 2: Find map from container
+                const mapDiv = document.querySelector('.folium-map');
+                if (mapDiv && mapDiv._leaflet_id) {{
+                    const mapId = mapDiv._leaflet_id;
+                    for (let key in window) {{
+                        if (window[key] instanceof L.Map && window[key]._container === mapDiv) {{
+                            return window[key];
+                        }}
+                    }}
+                }}
+            }}
+            return null;
+        }}
+        
+        // Function to update marker styles based on zoom
+        function updateMarkerStyles() {{
+            const map = getLeafletMap();
+            if (!map) return;
+            
+            const zoom = map.getZoom();
+            const markers = document.querySelectorAll('.leaflet-marker-icon');
+            
+            markers.forEach(marker => {{
+                if (zoom < 9) {{
+                    marker.classList.add('marker-dot');
+                }} else {{
+                    marker.classList.remove('marker-dot');
+                }}
+            }});
+        }}
+        
+        // Initialize zoom listener
+        function initZoomListener() {{
+            const map = getLeafletMap();
+            if (map) {{
+                map.on('zoomend', updateMarkerStyles);
+                map.on('load', updateMarkerStyles);
+                updateMarkerStyles();
+                console.log('Zoom listener initialized, current zoom:', map.getZoom());
+            }} else {{
+                setTimeout(initZoomListener, 200);
+            }}
+        }}
+        
+        // Start initialization
+        if (document.readyState === 'loading') {{
+            document.addEventListener('DOMContentLoaded', initZoomListener);
+        }} else {{
+            setTimeout(initZoomListener, 100);
+        }}
         </script>
         {map_html}
         """
@@ -1126,6 +1326,15 @@ if __name__ == '__main__':
             </div>
             <div class="photo-count" id="photoCount">
                 <span id="photoCountText">0 photos</span>
+                <div class="sort-controls">
+                    <label for="sortSelect" style="font-size: 0.85em;">Sort:</label>
+                    <select id="sortSelect" onchange="sortPhotos()">
+                        <option value="none">None</option>
+                        <option value="date-desc">Date (Newest)</option>
+                        <option value="date-asc">Date (Oldest)</option>
+                        <option value="name">Name</option>
+                    </select>
+                </div>
             </div>
             <div class="photo-list single-column" id="photoList"></div>
         </div>
@@ -1514,17 +1723,33 @@ if __name__ == '__main__':
         function sortPhotos() {
             const sortValue = document.getElementById('sortSelect').value;
             
-            if (sortValue === 'name') {
+            if (sortValue === 'none') {
+                // Reset to original order
+                currentPhotos.sort((a, b) => a.index - b.index);
+            } else if (sortValue === 'name') {
                 currentPhotos.sort((a, b) => a.fileName.localeCompare(b.fileName));
             } else if (sortValue === 'date-asc' || sortValue === 'date-desc') {
                 currentPhotos.sort((a, b) => {
-                    const dateA = extractDateFromFilename(a.fileName);
-                    const dateB = extractDateFromFilename(b.fileName);
+                    // Use EXIF capturedDate if available, otherwise extract from filename
+                    let dateA = a.capturedDate;
+                    let dateB = b.capturedDate;
                     
+                    // If no EXIF date, try filename
+                    if (!dateA) {
+                        const filenameDate = extractDateFromFilename(a.fileName);
+                        dateA = filenameDate ? filenameDate : null;
+                    }
+                    if (!dateB) {
+                        const filenameDate = extractDateFromFilename(b.fileName);
+                        dateB = filenameDate ? filenameDate : null;
+                    }
+                    
+                    // Handle missing dates
                     if (!dateA && !dateB) return 0;
-                    if (!dateA) return 1;
+                    if (!dateA) return 1;  // Put photos without dates at the end
                     if (!dateB) return -1;
                     
+                    // Compare dates (ISO format works for both EXIF dates and YYYY-MM-DD)
                     const comparison = dateA.localeCompare(dateB);
                     return sortValue === 'date-asc' ? comparison : -comparison;
                 });
@@ -1773,6 +1998,126 @@ if __name__ == '__main__':
                 showPhotos(locationName, data.month, data.photos);
             } else {
                 console.error('No photo data found for marker:', markerId);
+            }
+        }
+        
+        // Handle marker click - geocode and show photos
+        window.handleMarkerClick = function(markerId) {
+            console.log('handleMarkerClick called for marker:', markerId);
+            
+            const data = window.locationPhotos[markerId];
+            if (!data) {
+                console.error('No photo data found for marker:', markerId);
+                console.log('Available markers:', Object.keys(window.locationPhotos));
+                return;
+            }
+            
+            console.log('Found photo data:', data);
+            
+            // Check if location needs geocoding
+            if (data.location && data.location.includes('Cluster at')) {
+                console.log('Geocoding cluster:', data.cluster_id);
+                
+                // Show photos immediately with current location
+                showPhotos(data.location, data.month, data.photos);
+                
+                // Geocode in background
+                fetch('/geocode_cluster', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        cluster_id: data.cluster_id,
+                        lat: data.lat,
+                        lon: data.lon,
+                        month: data.month.split(',')[0].trim()
+                    })
+                })
+                .then(response => response.json())
+                .then(result => {
+                    if (result.success) {
+                        console.log('Geocoded location:', result.location);
+                        // Update the location display in the photo panel
+                        const locationElem = document.getElementById('panelLocation');
+                        if (locationElem) {
+                            locationElem.textContent = result.location;
+                        }
+                        // Update in global data
+                        window.locationPhotos[markerId].location = result.location;
+                        
+                        // Update marker popup and tooltip in the map iframe
+                        updateMarkerLocation(markerId, result.location, data.lat, data.lon);
+                    }
+                })
+                .catch(err => console.error('Geocoding error:', err));
+            } else {
+                // Location already known, just show photos
+                showPhotos(data.location, data.month, data.photos);
+            }
+        };
+        
+        // Update marker location after geocoding
+        function updateMarkerLocation(markerId, locationName, lat, lon) {
+            console.log('Updating marker popup for:', markerId, locationName);
+            
+            // Update allLocations array if it exists (for next map regeneration)
+            if (window.allLocations) {
+                window.allLocations.forEach(loc => {
+                    if (loc.location && loc.location.includes('Cluster at') && 
+                        Math.abs(loc.latitude - lat) < 0.001 && 
+                        Math.abs(loc.longitude - lon) < 0.001) {
+                        loc.location = locationName;
+                    }
+                });
+            }
+            
+            // Try to update the popup in the Folium iframe
+            try {
+                const mapContainer = document.getElementById('map');
+                if (!mapContainer) return;
+                
+                // Find the iframe created by Folium
+                const iframe = mapContainer.querySelector('iframe');
+                if (!iframe) return;
+                
+                const iframeDoc = iframe.contentDocument || iframe.contentWindow.document;
+                if (!iframeDoc) return;
+                
+                // Find all popup content divs
+                const popupContents = iframeDoc.querySelectorAll('.leaflet-popup-content');
+                popupContents.forEach(popup => {
+                    const heading = popup.querySelector('h4');
+                    if (heading && heading.textContent.includes('Cluster at')) {
+                        const coordMatch = heading.textContent.match(/\(([0-9.]+),\s*([0-9.]+)\)/);
+                        if (coordMatch) {
+                            const popupLat = parseFloat(coordMatch[1]);
+                            const popupLon = parseFloat(coordMatch[2]);
+                            // Check if this is the marker we geocoded
+                            if (Math.abs(popupLat - lat) < 0.001 && Math.abs(popupLon - lon) < 0.001) {
+                                heading.innerHTML = '📍 ' + locationName;
+                                console.log('Popup updated successfully');
+                            }
+                        }
+                    }
+                });
+                
+                // Also update tooltips if visible
+                const tooltips = iframeDoc.querySelectorAll('.leaflet-tooltip');
+                tooltips.forEach(tooltip => {
+                    if (tooltip.textContent.includes('Cluster at')) {
+                        const coordMatch = tooltip.textContent.match(/\(([0-9.]+),\s*([0-9.]+)\)/);
+                        if (coordMatch) {
+                            const tooltipLat = parseFloat(coordMatch[1]);
+                            const tooltipLon = parseFloat(coordMatch[2]);
+                            if (Math.abs(tooltipLat - lat) < 0.001 && Math.abs(tooltipLon - lon) < 0.001) {
+                                tooltip.textContent = locationName;
+                                console.log('Tooltip updated successfully');
+                            }
+                        }
+                    }
+                });
+                
+            } catch (e) {
+                console.log('Could not update popup/tooltip:', e.message);
             }
         }
         

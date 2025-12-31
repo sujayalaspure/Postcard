@@ -55,9 +55,14 @@ def parse_csv(csv_file):
             lat = float(row.get('latitude', 0)) if row.get('latitude') else None
             lon = float(row.get('longitude', 0)) if row.get('longitude') else None
             
+            # Support both new cluster_id and old location formats
+            cluster_id = row.get('cluster_id', row.get('location', 'unknown'))
+            display_name = f"Cluster at ({lat:.4f}, {lon:.4f})" if lat and lon else cluster_id
+            
             locations.append({
                 'month': row['month'],
-                'location': row['location'],
+                'location': display_name,
+                'cluster_id': cluster_id,
                 'latitude': lat,
                 'longitude': lon,
                 'folders': row['folder_paths'].split('\n') if row['folder_paths'] else []
