@@ -3,10 +3,20 @@
 from pathlib import Path
 
 
-SUPPORTED_EXTENSIONS = {
+# Supported photo formats
+PHOTO_EXTENSIONS = {
     '.jpg', '.jpeg', '.png', '.heic', '.heif', 
     '.tiff', '.tif', '.dng', '.cr2', '.nef', '.arw'
 }
+
+# Supported video formats
+VIDEO_EXTENSIONS = {
+    '.mp4', '.mov', '.m4v', '.avi', '.mkv', 
+    '.wmv', '.flv', '.webm', '.3gp', '.mts'
+}
+
+# All supported media extensions
+SUPPORTED_EXTENSIONS = PHOTO_EXTENSIONS | VIDEO_EXTENSIONS
 
 
 def collect_media_files(folder_paths):

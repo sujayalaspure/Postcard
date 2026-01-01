@@ -869,8 +869,11 @@
         <button class="lightbox-close" onclick="closeLightbox()">×</button>
         <div class="lightbox-title" id="lightboxTitle">Image Name</div>
         <div class="lightbox-container">
-            <div class="lightbox-content">
-                <img id="lightboxImg" src="" alt="">
+            <div class="lightbox-content" id="lightboxContent">
+                <img id="lightboxImg" src="" alt="" style="display: none;">
+                <video id="lightboxVideo" controls style="display: none; max-width: 100%; max-height: 80vh;">
+                    Your browser does not support the video tag.
+                </video>
             </div>
             <div class="lightbox-metadata" id="lightboxMetadata">
                 <div class="metadata-loading">Loading metadata...</div>
@@ -1719,14 +1722,29 @@
                     lat: typeof photoData === 'object' ? photoData.lat : null,
                     lon: typeof photoData === 'object' ? photoData.lon : null,
                     capturedDate: typeof photoData === 'object' ? photoData.date : null,
+                    mediaType: typeof photoData === 'object' ? photoData.media_type : 'photo',
                     index: index
                 };
             });
             
+            // Count photos and videos separately
+            const photoCount = currentPhotos.filter(p => p.mediaType === 'photo').length;
+            const videoCount = currentPhotos.filter(p => p.mediaType === 'video').length;
+            
+            // Build count text
+            const countParts = [];
+            if (photoCount > 0) {
+                countParts.push(`${photoCount} photo${photoCount !== 1 ? 's' : ''}`);
+            }
+            if (videoCount > 0) {
+                countParts.push(`${videoCount} video${videoCount !== 1 ? 's' : ''}`);
+            }
+            const countText = countParts.length > 0 ? countParts.join(', ') : 'No media';
+            
             // Update panel info
             document.getElementById('panelLocation').textContent = location;
             document.getElementById('panelMonth').textContent = month;
-            document.getElementById('photoCountText').textContent = `${photos.length} photo${photos.length !== 1 ? 's' : ''}`;
+            document.getElementById('photoCountText').textContent = countText;
             
             // Render photos
             renderPhotos();
@@ -1740,7 +1758,7 @@
             photoList.innerHTML = '';
             
             if (currentPhotos.length === 0) {
-                photoList.innerHTML = '<p style="text-align: center; color: #999; padding: 20px;">No photos available</p>';
+                photoList.innerHTML = '<p style="text-align: center; color: #999; padding: 20px;">No media available</p>';
                 return;
             }
             
@@ -1772,12 +1790,35 @@
                 const coordsStr = photo.lat && photo.lon ? 
                     `${photo.lat.toFixed(4)}, ${photo.lon.toFixed(4)}` : null;
                 
+                // Determine if this is a video
+                const isVideo = photo.mediaType === 'video';
+                
+                // Create media element (video or image)
+                let mediaHtml;
+                if (isVideo) {
+                    mediaHtml = `
+                        <video 
+                            src="/photo/${encodedPath}" 
+                            controls 
+                            style="width: 100%; height: auto; border-radius: 8px; cursor: pointer;"
+                            onclick="openLightbox(${index})"
+                            onerror="this.parentElement.innerHTML='<div style=&quot;padding: 20px; text-align: center; color: #999;&quot;>🎥 Video not accessible<br><small>${photo.fileName}</small></div>'"
+                            preload="metadata">
+                            Your browser does not support the video tag.
+                        </video>
+                    `;
+                } else {
+                    mediaHtml = `
+                        <img src="/photo/${encodedPath}" 
+                             alt="${photo.fileName}" 
+                             onclick="openLightbox(${index})"
+                             onerror="this.parentElement.innerHTML='<div style=&quot;padding: 20px; text-align: center; color: #999;&quot;>📸 Image not accessible<br><small>${photo.fileName}</small></div>'"
+                             loading="lazy">
+                    `;
+                }
+                
                 photoItem.innerHTML = `
-                    <img src="/photo/${encodedPath}" 
-                         alt="${photo.fileName}" 
-                         onclick="openLightbox(${index})"
-                         onerror="this.parentElement.innerHTML='<div style=&quot;padding: 20px; text-align: center; color: #999;&quot;>Image not accessible<br><small>${photo.fileName}</small></div>'"
-                         loading="lazy">
+                    ${mediaHtml}
                     <div class="photo-info">${displayName}</div>
                     ${dateStr ? `<div class="photo-date">📅 ${dateStr}</div>` : ''}
                     ${photo.location ? `<div class="photo-location">📍 ${photo.location}</div>` : ''}
@@ -1876,7 +1917,20 @@
             const photo = currentPhotos[index];
             const encodedPath = encodeURIComponent(photo.path.startsWith('/') ? photo.path : '/' + photo.path);
             
-            document.getElementById('lightboxImg').src = `/photo/${encodedPath}`;
+            const isVideo = photo.mediaType === 'video';
+            const lightboxImg = document.getElementById('lightboxImg');
+            const lightboxVideo = document.getElementById('lightboxVideo');
+            
+            // Show/hide appropriate element
+            if (isVideo) {
+                lightboxImg.style.display = 'none';
+                lightboxVideo.style.display = 'block';
+                lightboxVideo.src = `/photo/${encodedPath}`;
+            } else {
+                lightboxVideo.style.display = 'none';
+                lightboxImg.style.display = 'block';
+                lightboxImg.src = `/photo/${encodedPath}`;
+            }
             
             // Build title with location info if available
             let titleText = photo.path;
@@ -1986,6 +2040,12 @@
         }
         
         function closeLightbox() {
+            // Pause video if playing
+            const lightboxVideo = document.getElementById('lightboxVideo');
+            if (lightboxVideo && !lightboxVideo.paused) {
+                lightboxVideo.pause();
+            }
+            
             document.getElementById('lightbox').classList.remove('show');
             document.body.style.overflow = '';
             // Clear metadata
@@ -2027,12 +2087,30 @@
                 return; // Don't navigate beyond boundaries
             }
             
+            // Pause current video if playing
+            const lightboxVideo = document.getElementById('lightboxVideo');
+            if (lightboxVideo && !lightboxVideo.paused) {
+                lightboxVideo.pause();
+            }
+            
             currentLightboxIndex = newIndex;
             
             const photo = currentPhotos[currentLightboxIndex];
             const encodedPath = encodeURIComponent(photo.path.startsWith('/') ? photo.path : '/' + photo.path);
             
-            document.getElementById('lightboxImg').src = `/photo/${encodedPath}`;
+            const isVideo = photo.mediaType === 'video';
+            const lightboxImg = document.getElementById('lightboxImg');
+            
+            // Show/hide appropriate element
+            if (isVideo) {
+                lightboxImg.style.display = 'none';
+                lightboxVideo.style.display = 'block';
+                lightboxVideo.src = `/photo/${encodedPath}`;
+            } else {
+                lightboxVideo.style.display = 'none';
+                lightboxImg.style.display = 'block';
+                lightboxImg.src = `/photo/${encodedPath}`;
+            }
             
             // Build title with location info if available
             let titleText = photo.path;

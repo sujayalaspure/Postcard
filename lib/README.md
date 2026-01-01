@@ -1,23 +1,32 @@
 # Travel Location Extractor Library
 
-A modular Python library for extracting location data from photo and video EXIF metadata.
+A modular Python library for extracting location data from photo and video EXIF/metadata.
 
 ## Structure
 
 ```
 lib/
 ├── __init__.py         # Package initialization and exports
-├── exif_handler.py     # EXIF data extraction and GPS parsing
+├── exif_handler.py     # Photo EXIF data extraction and GPS parsing
+├── video_handler.py    # Video metadata extraction (requires ffmpeg/exiftool)
 ├── geocoding.py        # Reverse geocoding and location normalization
 ├── file_scanner.py     # File system operations for media files
 ├── extractor.py        # Main extraction logic and LocationExtractor class
+├── cache.py            # Caching system for faster re-processing
 └── csv_writer.py       # CSV output writing and summary printing
 ```
+
+## Features
+
+- **Photo Support**: Extract GPS and timestamps from JPEG, PNG, HEIC, HEIF, DNG, CR2, NEF, ARW, TIFF
+- **Video Support**: Extract GPS and timestamps from MP4, MOV, M4V, AVI, MKV, and more (requires ffmpeg/exiftool)
+- **Smart Caching**: Cache metadata for faster subsequent processing
+- **Location Clustering**: Automatically group nearby locations (configurable radius)
 
 ## Modules
 
 ### `exif_handler.py`
-Handles EXIF data extraction from images including GPS coordinates and timestamps.
+Handles EXIF data extraction from photos including GPS coordinates and timestamps.
 
 **Functions:**
 - `get_exif_data(image_path)` - Extract EXIF data from an image
@@ -26,6 +35,21 @@ Handles EXIF data extraction from images including GPS coordinates and timestamp
 - `get_lat_lon(gps_info)` - Extract latitude and longitude from GPS info
 - `get_date_from_exif(exif_data)` - Extract date from EXIF data
 - `get_date_from_filename(filename)` - Try to extract date from filename patterns
+
+### `video_handler.py`
+Handles metadata extraction from video files using ffprobe and exiftool.
+
+**Functions:**
+- `is_video_file(file_path)` - Check if file is a video
+- `get_video_metadata(video_path)` - Extract metadata from video
+- `get_video_gps(video_path)` - Extract GPS coordinates from video
+- `get_video_date(video_path)` - Extract creation date from video
+- `extract_video_metadata_ffprobe(video_path)` - Use ffprobe for extraction
+- `extract_video_metadata_exiftool(video_path)` - Use exiftool for extraction
+
+**Requirements:**
+- `ffmpeg` (includes ffprobe) - Primary method, fast
+- `exiftool` (optional) - Fallback method, more comprehensive
 
 ### `geocoding.py`
 Performs reverse geocoding to convert coordinates to location names.

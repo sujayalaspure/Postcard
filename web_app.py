@@ -307,6 +307,9 @@ def get_locations():
                         photo_data['lat'] = cached.get('lat')
                         photo_data['lon'] = cached.get('lon')
                         photo_data['date'] = cached.get('date')
+                        photo_data['media_type'] = cached.get('media_type', 'photo')  # Default to 'photo' if not set
+                    else:
+                        photo_data['media_type'] = 'photo'  # Default for items not in cache
                     enriched_photos.append(photo_data)
                 
                 # Use cluster_id if available, otherwise fall back to 'location' for backwards compatibility
@@ -568,10 +571,14 @@ def generate_filtered_map():
         for (lat, lon), loc_list in coord_data.items():
             months = set(loc['month'] for loc in loc_list)
             cluster_display = loc_list[0].get('location', f"Location at ({lat:.4f}, {lon:.4f})")
-            total_photos = sum(loc.get('photo_count', 0) for loc in loc_list)
+            
+            # Count photos and videos separately
             all_photos = []
             for loc in loc_list:
                 all_photos.extend(loc.get('photos', []))
+            
+            total_photos = sum(1 for p in all_photos if p.get('media_type', 'photo') == 'photo')
+            total_videos = sum(1 for p in all_photos if p.get('media_type', 'photo') == 'video')
             
             first_month = sorted(months)[0]
             month_name = first_month.split()[0]
@@ -580,15 +587,24 @@ def generate_filtered_map():
             # Create unique marker ID using coordinates
             marker_id = f"marker_{lat}_{lon}"
             
+            # Build media count display
+            media_parts = []
+            if total_photos > 0:
+                photo_text = "photo's" if total_photos != 1 else "photo"
+                media_parts.append(f'<span style="font-size: 20px;">📸</span> <span style="font-weight: bold;">{total_photos}</span> <span style="color: #666;">{photo_text}</span>')
+            if total_videos > 0:
+                video_text = "video's" if total_videos != 1 else "video"
+                media_parts.append(f'<span style="font-size: 20px;">🎥</span> <span style="font-weight: bold;">{total_videos}</span> <span style="color: #666;">{video_text}</span>')
+            
+            media_count_html = '<br>'.join(media_parts) if media_parts else '<span style="color: #999;">No media</span>'
+            
             popup_html = f"""
             <div style="font-family: Arial; font-size: 12px; min-width: 200px;">
                 <h4 style="margin: 0 0 10px 0;">📍 {cluster_display}</h4>
                 <b>Visited in:</b><br>
                 {'<br>'.join(sorted(months))}<br><br>
                 <div style="font-size: 14px; margin: 10px 0;">
-                    <span style="font-size: 20px;">📸</span>
-                    <span style="font-weight: bold; margin-left: 5px;">{total_photos}</span>
-                    <span style="color: #666; margin-left: 3px;">photo{'s' if total_photos != 1 else ''}</span>
+                    {media_count_html}
                 </div>
             </div>
             """
@@ -596,7 +612,8 @@ def generate_filtered_map():
             # Get cluster_id for this marker
             cluster_id = loc_list[0].get('cluster_id', f'cluster_unknown_{marker_index}')
             
-            # Add marker with custom icon showing photo count and onclick handler
+            # Add marker with custom icon showing media count and onclick handler
+            total_media = total_photos + total_videos
             icon_html = f"""
             <div onclick="(window.parent.handleMarkerClick || window.top.handleMarkerClick)('{marker_id}')" 
                  style="position: relative; text-align: center; width: 40px; height: 50px; cursor: pointer;">
@@ -611,7 +628,7 @@ def generate_filtered_map():
                             background: white; color: {color}; font-weight: bold; font-size: 11px;
                             padding: 2px 6px; border-radius: 10px; border: 2px solid {color};
                             white-space: nowrap; box-shadow: 0 2px 4px rgba(0,0,0,0.3); z-index: 2; pointer-events: none;">
-                    {total_photos}
+                    {total_media}
                 </div>
             </div>
             """
@@ -1678,8 +1695,11 @@ if __name__ == '__main__':
         <button class="lightbox-close" onclick="closeLightbox()">×</button>
         <div class="lightbox-title" id="lightboxTitle">Image Name</div>
         <div class="lightbox-container">
-            <div class="lightbox-content">
-                <img id="lightboxImg" src="" alt="">
+            <div class="lightbox-content" id="lightboxContent">
+                <img id="lightboxImg" src="" alt="" style="display: none;">
+                <video id="lightboxVideo" controls style="display: none; max-width: 100%; max-height: 80vh;">
+                    Your browser does not support the video tag.
+                </video>
             </div>
             <div class="lightbox-metadata" id="lightboxMetadata">
                 <div class="metadata-loading">Loading metadata...</div>
@@ -2528,14 +2548,29 @@ if __name__ == '__main__':
                     lat: typeof photoData === 'object' ? photoData.lat : null,
                     lon: typeof photoData === 'object' ? photoData.lon : null,
                     capturedDate: typeof photoData === 'object' ? photoData.date : null,
+                    mediaType: typeof photoData === 'object' ? photoData.media_type : 'photo',
                     index: index
                 };
             });
             
+            // Count photos and videos separately
+            const photoCount = currentPhotos.filter(p => p.mediaType === 'photo').length;
+            const videoCount = currentPhotos.filter(p => p.mediaType === 'video').length;
+            
+            // Build count text
+            const countParts = [];
+            if (photoCount > 0) {
+                countParts.push(`${photoCount} photo${photoCount !== 1 ? 's' : ''}`);
+            }
+            if (videoCount > 0) {
+                countParts.push(`${videoCount} video${videoCount !== 1 ? 's' : ''}`);
+            }
+            const countText = countParts.length > 0 ? countParts.join(', ') : 'No media';
+            
             // Update panel info
             document.getElementById('panelLocation').textContent = location;
             document.getElementById('panelMonth').textContent = month;
-            document.getElementById('photoCountText').textContent = `${photos.length} photo${photos.length !== 1 ? 's' : ''}`;
+            document.getElementById('photoCountText').textContent = countText;
             
             // Render photos
             renderPhotos();
@@ -2549,7 +2584,7 @@ if __name__ == '__main__':
             photoList.innerHTML = '';
             
             if (currentPhotos.length === 0) {
-                photoList.innerHTML = '<p style="text-align: center; color: #999; padding: 20px;">No photos available</p>';
+                photoList.innerHTML = '<p style="text-align: center; color: #999; padding: 20px;">No media available</p>';
                 return;
             }
             
@@ -2581,12 +2616,35 @@ if __name__ == '__main__':
                 const coordsStr = photo.lat && photo.lon ? 
                     `${photo.lat.toFixed(4)}, ${photo.lon.toFixed(4)}` : null;
                 
+                // Determine if this is a video
+                const isVideo = photo.mediaType === 'video';
+                
+                // Create media element (video or image)
+                let mediaHtml;
+                if (isVideo) {
+                    mediaHtml = `
+                        <video 
+                            src="/photo/${encodedPath}" 
+                            controls 
+                            style="width: 100%; height: auto; border-radius: 8px; cursor: pointer;"
+                            onclick="openLightbox(${index})"
+                            onerror="this.parentElement.innerHTML='<div style=&quot;padding: 20px; text-align: center; color: #999;&quot;>🎥 Video not accessible<br><small>${photo.fileName}</small></div>'"
+                            preload="metadata">
+                            Your browser does not support the video tag.
+                        </video>
+                    `;
+                } else {
+                    mediaHtml = `
+                        <img src="/photo/${encodedPath}" 
+                             alt="${photo.fileName}" 
+                             onclick="openLightbox(${index})"
+                             onerror="this.parentElement.innerHTML='<div style=&quot;padding: 20px; text-align: center; color: #999;&quot;>📸 Image not accessible<br><small>${photo.fileName}</small></div>'"
+                             loading="lazy">
+                    `;
+                }
+                
                 photoItem.innerHTML = `
-                    <img src="/photo/${encodedPath}" 
-                         alt="${photo.fileName}" 
-                         onclick="openLightbox(${index})"
-                         onerror="this.parentElement.innerHTML='<div style=&quot;padding: 20px; text-align: center; color: #999;&quot;>Image not accessible<br><small>${photo.fileName}</small></div>'"
-                         loading="lazy">
+                    ${mediaHtml}
                     <div class="photo-info">${displayName}</div>
                     ${dateStr ? `<div class="photo-date">📅 ${dateStr}</div>` : ''}
                     ${photo.location ? `<div class="photo-location">📍 ${photo.location}</div>` : ''}
@@ -2685,7 +2743,20 @@ if __name__ == '__main__':
             const photo = currentPhotos[index];
             const encodedPath = encodeURIComponent(photo.path.startsWith('/') ? photo.path : '/' + photo.path);
             
-            document.getElementById('lightboxImg').src = `/photo/${encodedPath}`;
+            const isVideo = photo.mediaType === 'video';
+            const lightboxImg = document.getElementById('lightboxImg');
+            const lightboxVideo = document.getElementById('lightboxVideo');
+            
+            // Show/hide appropriate element
+            if (isVideo) {
+                lightboxImg.style.display = 'none';
+                lightboxVideo.style.display = 'block';
+                lightboxVideo.src = `/photo/${encodedPath}`;
+            } else {
+                lightboxVideo.style.display = 'none';
+                lightboxImg.style.display = 'block';
+                lightboxImg.src = `/photo/${encodedPath}`;
+            }
             
             // Build title with location info if available
             let titleText = photo.path;
@@ -2795,6 +2866,12 @@ if __name__ == '__main__':
         }
         
         function closeLightbox() {
+            // Pause video if playing
+            const lightboxVideo = document.getElementById('lightboxVideo');
+            if (lightboxVideo && !lightboxVideo.paused) {
+                lightboxVideo.pause();
+            }
+            
             document.getElementById('lightbox').classList.remove('show');
             document.body.style.overflow = '';
             // Clear metadata
@@ -2836,12 +2913,30 @@ if __name__ == '__main__':
                 return; // Don't navigate beyond boundaries
             }
             
+            // Pause current video if playing
+            const lightboxVideo = document.getElementById('lightboxVideo');
+            if (lightboxVideo && !lightboxVideo.paused) {
+                lightboxVideo.pause();
+            }
+            
             currentLightboxIndex = newIndex;
             
             const photo = currentPhotos[currentLightboxIndex];
             const encodedPath = encodeURIComponent(photo.path.startsWith('/') ? photo.path : '/' + photo.path);
             
-            document.getElementById('lightboxImg').src = `/photo/${encodedPath}`;
+            const isVideo = photo.mediaType === 'video';
+            const lightboxImg = document.getElementById('lightboxImg');
+            
+            // Show/hide appropriate element
+            if (isVideo) {
+                lightboxImg.style.display = 'none';
+                lightboxVideo.style.display = 'block';
+                lightboxVideo.src = `/photo/${encodedPath}`;
+            } else {
+                lightboxVideo.style.display = 'none';
+                lightboxImg.style.display = 'block';
+                lightboxImg.src = `/photo/${encodedPath}`;
+            }
             
             // Build title with location info if available
             let titleText = photo.path;

@@ -8,8 +8,16 @@ from .exif_handler import (
     get_exif_data, get_gps_info, get_lat_lon,
     get_date_from_exif, get_date_from_filename
 )
-from .file_scanner import collect_media_files
+from .file_scanner import collect_media_files, PHOTO_EXTENSIONS, VIDEO_EXTENSIONS
 from .cache import ExtractionCache
+
+# Import video handler
+try:
+    from .video_handler import get_video_gps, get_video_date, is_video_file
+    VIDEO_SUPPORT = True
+except ImportError:
+    VIDEO_SUPPORT = False
+    print("Warning: Video support not available. Install ffmpeg/exiftool for video metadata extraction.")
 
 
 class LocationExtractor:
@@ -141,23 +149,46 @@ class LocationExtractor:
         
         self.cache_misses += 1
         
-        # Get EXIF data
-        exif_data = get_exif_data(file_path)
-        if not exif_data:
-            return None
+        # Check if this is a video file
+        is_video = VIDEO_SUPPORT and is_video_file(file_path)
         
-        # Get GPS coordinates
-        gps_info = get_gps_info(exif_data)
-        lat, lon = get_lat_lon(gps_info)
+        lat = None
+        lon = None
+        date_obj = None
+        
+        if is_video:
+            # Extract metadata from video
+            lat, lon = get_video_gps(file_path)
+            if lat and lon:
+                date_str = get_video_date(file_path)
+                if date_str:
+                    try:
+                        # Parse ISO format date
+                        date_obj = datetime.fromisoformat(date_str)
+                    except ValueError:
+                        pass
+        else:
+            # Extract metadata from photo
+            exif_data = get_exif_data(file_path)
+            if not exif_data:
+                return None
+            
+            # Get GPS coordinates
+            gps_info = get_gps_info(exif_data)
+            lat, lon = get_lat_lon(gps_info)
+            
+            if lat and lon:
+                # Get date
+                date_obj = get_date_from_exif(exif_data)
+                if not date_obj:
+                    date_obj = get_date_from_filename(file_path.name)
+        
+        # If no GPS coordinates found, skip this file
         if not lat or not lon:
             return None
         
-        # Get date
-        date_obj = get_date_from_exif(exif_data)
+        # If no date found, use file modification time as last resort
         if not date_obj:
-            date_obj = get_date_from_filename(file_path.name)
-        if not date_obj:
-            # Use file modification time as last resort
             date_obj = datetime.fromtimestamp(file_path.stat().st_mtime)
         
         # Find or create cluster for this coordinate
@@ -166,6 +197,9 @@ class LocationExtractor:
         month = date_obj.strftime('%B %Y')
         folder = str(file_path.parent)
         photo_path = str(file_path)
+        
+        # Determine media type
+        media_type = 'video' if is_video else 'photo'
         
         # Cache the result for next time
         if self.extraction_cache:
@@ -176,7 +210,8 @@ class LocationExtractor:
                 'lon': lon,
                 'folder': folder,
                 'photo_path': photo_path,
-                'date': date_obj.isoformat() if date_obj else None
+                'date': date_obj.isoformat() if date_obj else None,
+                'media_type': media_type
             })
         
         return (month, cluster_id, lat, lon, folder, photo_path, date_obj)
