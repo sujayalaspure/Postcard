@@ -1558,6 +1558,21 @@ if __name__ == '__main__':
                     <input type="checkbox" id="dotStyleCheckbox" onclick="event.stopPropagation(); toggleMarkerStyle(); saveConfig();">
                     <label for="dotStyleCheckbox" onclick="event.preventDefault(); document.getElementById('dotStyleCheckbox').click();">Show markers as dots</label>
                 </div>
+                <div class="checkbox-toggle" style="margin-top: 10px;">
+                    <input type="checkbox" id="showRouteCheckbox" onclick="event.stopPropagation(); toggleRoute(); saveConfig();">
+                    <label for="showRouteCheckbox" onclick="event.preventDefault(); document.getElementById('showRouteCheckbox').click();">Show route</label>
+                </div>
+                
+                <div id="routeOptions" style="margin-left: 24px; margin-top: 8px; display: none;">
+                    <label style="display: block; margin-bottom: 8px; font-size: 13px; cursor: pointer;">
+                        <input type="radio" name="routeOrder" value="chronological" checked onchange="updateRouteOrder()" style="cursor: pointer;">
+                        <span style="margin-left: 4px;">Chronological (by date)</span>
+                    </label>
+                    <label style="display: block; font-size: 13px; cursor: pointer;">
+                        <input type="radio" name="routeOrder" value="proximity" onchange="updateRouteOrder()" style="cursor: pointer;">
+                        <span style="margin-left: 4px;">Travel path (nearest location)</span>
+                    </label>
+                </div>
             </div>
         </div>
     </div>
@@ -1648,22 +1663,83 @@ if __name__ == '__main__':
         
         // Save config to localStorage
         function saveConfig() {
-            const checkbox = document.getElementById('dotStyleCheckbox');
-            localStorage.setItem('showMarkersAsDots', checkbox.checked);
+            const dotCheckbox = document.getElementById('dotStyleCheckbox');
+            const routeCheckbox = document.getElementById('showRouteCheckbox');
+            const routeOrder = document.querySelector('input[name="routeOrder"]:checked')?.value || 'chronological';
+            
+            localStorage.setItem('showMarkersAsDots', dotCheckbox.checked);
+            localStorage.setItem('showRoute', routeCheckbox.checked);
+            localStorage.setItem('routeOrder', routeOrder);
+            
+            // Save filter selections
+            localStorage.setItem('selectedYears', JSON.stringify(Array.from(selectedYears)));
+            localStorage.setItem('selectedMonths', JSON.stringify(Array.from(selectedMonths)));
         }
         
         // Load config from localStorage
         function loadConfig() {
             const showAsDots = localStorage.getItem('showMarkersAsDots') === 'true';
-            const checkbox = document.getElementById('dotStyleCheckbox');
-            if (checkbox) {
-                checkbox.checked = showAsDots;
+            const showRoute = localStorage.getItem('showRoute') === 'true';
+            const routeOrder = localStorage.getItem('routeOrder') || 'chronological';
+            
+            const dotCheckbox = document.getElementById('dotStyleCheckbox');
+            if (dotCheckbox) {
+                dotCheckbox.checked = showAsDots;
                 // Apply the saved preference to the map
                 if (showAsDots) {
                     // Wait a bit for map to load
                     setTimeout(() => {
                         toggleMarkerStyle();
                     }, 1000);
+                }
+            }
+            
+            const routeCheckbox = document.getElementById('showRouteCheckbox');
+            if (routeCheckbox) {
+                routeCheckbox.checked = showRoute;
+                
+                // Set route order radio button
+                const routeOrderRadio = document.querySelector(`input[name="routeOrder"][value="${routeOrder}"]`);
+                if (routeOrderRadio) {
+                    routeOrderRadio.checked = true;
+                }
+                
+                // Show/hide route options based on checkbox state
+                const routeOptions = document.getElementById('routeOptions');
+                if (routeOptions) {
+                    routeOptions.style.display = showRoute ? 'block' : 'none';
+                }
+                
+                if (showRoute) {
+                    setTimeout(() => {
+                        toggleRoute();
+                    }, 1000);
+                }
+            }
+            
+            // Load filter selections
+            const savedYears = localStorage.getItem('selectedYears');
+            const savedMonths = localStorage.getItem('selectedMonths');
+            
+            if (savedYears) {
+                try {
+                    const years = JSON.parse(savedYears);
+                    if (years && years.length > 0) {
+                        selectedYears = new Set(years);
+                    }
+                } catch (e) {
+                    console.log('Error loading saved years:', e);
+                }
+            }
+            
+            if (savedMonths) {
+                try {
+                    const months = JSON.parse(savedMonths);
+                    if (months && months.length > 0) {
+                        selectedMonths = new Set(months);
+                    }
+                } catch (e) {
+                    console.log('Error loading saved months:', e);
                 }
             }
         }
@@ -1789,6 +1865,280 @@ if __name__ == '__main__':
             }
         }
         
+        // Toggle route display
+        function toggleRoute() {
+            const checkbox = document.getElementById('showRouteCheckbox');
+            const routeOptions = document.getElementById('routeOptions');
+            
+            // Show/hide route options
+            if (routeOptions) {
+                routeOptions.style.display = checkbox.checked ? 'block' : 'none';
+            }
+            
+            drawRoute();
+        }
+        
+        // Update route when ordering method changes
+        function updateRouteOrder() {
+            saveConfig();
+            drawRoute();
+        }
+        
+        // Calculate distance between two coordinates (Haversine formula)
+        function calculateDistance(lat1, lon1, lat2, lon2) {
+            const R = 6371; // Earth's radius in km
+            const dLat = (lat2 - lat1) * Math.PI / 180;
+            const dLon = (lon2 - lon1) * Math.PI / 180;
+            const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+                     Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                     Math.sin(dLon/2) * Math.sin(dLon/2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+            return R * c;
+        }
+        
+        // Order locations by geographical proximity (nearest neighbor algorithm)
+        function orderByProximity(locations) {
+            if (locations.length <= 1) return locations;
+            
+            const ordered = [];
+            const remaining = [...locations];
+            
+            // Start with the location that has the earliest timestamp
+            let current = remaining.reduce((earliest, loc) => 
+                loc.timestamp < earliest.timestamp ? loc : earliest
+            );
+            
+            ordered.push(current);
+            remaining.splice(remaining.indexOf(current), 1);
+            
+            // Greedily pick nearest unvisited location
+            while (remaining.length > 0) {
+                let nearest = null;
+                let minDistance = Infinity;
+                
+                for (const loc of remaining) {
+                    const dist = calculateDistance(current.lat, current.lon, loc.lat, loc.lon);
+                    if (dist < minDistance) {
+                        minDistance = dist;
+                        nearest = loc;
+                    }
+                }
+                
+                if (nearest) {
+                    ordered.push(nearest);
+                    remaining.splice(remaining.indexOf(nearest), 1);
+                    current = nearest;
+                }
+            }
+            
+            return ordered;
+        }
+        
+        // Draw route on map
+        function drawRoute() {
+            const checkbox = document.getElementById('showRouteCheckbox');
+            const mapContainer = document.getElementById('map');
+            
+            console.log('drawRoute called, checkbox checked:', checkbox?.checked);
+            
+            if (!mapContainer) {
+                console.log('Map container not found');
+                return;
+            }
+            
+            // Get all current locations with coordinates
+            const locations = [];
+            if (window.locationPhotos) {
+                for (const markerId in window.locationPhotos) {
+                    const data = window.locationPhotos[markerId];
+                    if (data.lat && data.lon && data.photos && data.photos.length > 0) {
+                        // Get earliest photo date for sorting
+                        let earliestDate = null;
+                        let earliestTimestamp = Infinity;
+                        
+                        data.photos.forEach(photo => {
+                            const dateStr = photo.date || photo.capturedDate;
+                            if (dateStr) {
+                                const timestamp = new Date(dateStr).getTime();
+                                if (!isNaN(timestamp) && timestamp < earliestTimestamp) {
+                                    earliestTimestamp = timestamp;
+                                    earliestDate = dateStr;
+                                }
+                            }
+                        });
+                        
+                        // If no valid photo date found, try to parse from month string (e.g., "January 2025")
+                        if (!earliestDate && data.month) {
+                            const monthStr = data.month;
+                            const monthMap = {
+                                'January': '01', 'February': '02', 'March': '03', 'April': '04',
+                                'May': '05', 'June': '06', 'July': '07', 'August': '08',
+                                'September': '09', 'October': '10', 'November': '11', 'December': '12'
+                            };
+                            
+                            const parts = monthStr.split(' ');
+                            if (parts.length === 2 && monthMap[parts[0]]) {
+                                earliestDate = `${parts[1]}-${monthMap[parts[0]]}-01`;
+                                earliestTimestamp = new Date(earliestDate).getTime();
+                            }
+                        }
+                        
+                        locations.push({
+                            lat: data.lat,
+                            lon: data.lon,
+                            date: earliestDate,
+                            timestamp: earliestTimestamp,
+                            markerId: markerId,
+                            location: data.location
+                        });
+                    }
+                }
+            }
+            
+            if (locations.length < 2) {
+                console.log('Not enough locations to draw a route (need at least 2)');
+                return;
+            }
+            
+            // Get route ordering preference
+            const routeOrder = document.querySelector('input[name="routeOrder"]:checked')?.value || 'chronological';
+            
+            // Sort locations based on selected method
+            let orderedLocations;
+            if (routeOrder === 'proximity') {
+                console.log('Using proximity-based ordering (nearest neighbor)');
+                orderedLocations = orderByProximity(locations);
+            } else {
+                console.log('Using chronological ordering (by date)');
+                orderedLocations = [...locations].sort((a, b) => {
+                    if (!isFinite(a.timestamp)) return 1;
+                    if (!isFinite(b.timestamp)) return -1;
+                    return a.timestamp - b.timestamp;
+                });
+            }
+            
+            console.log('Route locations found:', orderedLocations.length);
+            console.log(`Locations in ${routeOrder} order:`);
+            orderedLocations.forEach((loc, idx) => {
+                const dateObj = new Date(loc.timestamp);
+                console.log(`  ${idx + 1}. ${loc.date || 'No date'} (${dateObj.toLocaleDateString()}) - ${loc.location || 'Unknown'} - (${loc.lat.toFixed(4)}, ${loc.lon.toFixed(4)})`);
+            });
+            
+            // Try to access iframe
+            const iframe = mapContainer.querySelector('iframe');
+            
+            if (!iframe) {
+                console.log('No iframe found');
+                return;
+            }
+            
+            try {
+                const iframeWindow = iframe.contentWindow;
+                const iframeDoc = iframe.contentDocument || iframeWindow.document;
+                
+                if (!iframeDoc) {
+                    console.log('Cannot access iframe document');
+                    return;
+                }
+                
+                // Remove existing route
+                const existingScript = iframeDoc.getElementById('route-remover');
+                if (existingScript) {
+                    existingScript.remove();
+                }
+                
+                const removeScript = iframeDoc.createElement('script');
+                removeScript.id = 'route-remover';
+                removeScript.textContent = `
+                    if (window.travelRouteLine) {
+                        try {
+                            window.travelRouteLine.remove();
+                            console.log('Removed existing route');
+                        } catch(e) {
+                            console.log('Error removing route:', e);
+                        }
+                        window.travelRouteLine = null;
+                    }
+                `;
+                iframeDoc.body.appendChild(removeScript);
+                
+                if (!checkbox.checked) {
+                    console.log('Route checkbox unchecked, route removed');
+                    return;
+                }
+                
+                // Add route drawing script
+                const script = iframeDoc.createElement('script');
+                script.id = 'route-drawer-' + Date.now();
+                script.textContent = `
+                    (function() {
+                        console.log('Drawing route - starting...');
+                        
+                        // Wait a bit to ensure map is fully loaded
+                        setTimeout(function() {
+                            console.log('Drawing route - timeout complete');
+                            
+                            // Find the Leaflet map instance
+                            let map = null;
+                            for (let key in window) {
+                                if (window[key] && window[key]._container && window[key].addLayer) {
+                                    map = window[key];
+                                    console.log('Found map instance with key:', key);
+                                    break;
+                                }
+                            }
+                            
+                            if (!map) {
+                                console.error('Leaflet map instance not found');
+                                console.log('Window keys:', Object.keys(window).filter(k => k.includes('map') || k.includes('Map')));
+                                return;
+                            }
+                            
+                            console.log('Map instance found successfully');
+                            
+                            // Create coordinates array
+                            const coords = ${JSON.stringify(orderedLocations.map(loc => [loc.lat, loc.lon]))};
+                            console.log('Drawing route with', coords.length, 'points:', coords.slice(0, 3));
+                            
+                            // Check if Leaflet is available
+                            if (typeof L === 'undefined') {
+                                console.error('Leaflet (L) is not defined');
+                                return;
+                            }
+                            
+                            console.log('Leaflet is available, version:', L.version || 'unknown');
+                            
+                            // Create polyline
+                            if (L.polyline) {
+                                try {
+                                    window.travelRouteLine = L.polyline(coords, {
+                                        color: '#FF0000',
+                                        weight: 5,
+                                        opacity: 1.0,
+                                        dashArray: '10, 10',
+                                        lineJoin: 'round'
+                                    }).addTo(map);
+                                    
+                                    console.log('✓ Route polyline added to map successfully!');
+                                    console.log('Route bounds:', window.travelRouteLine.getBounds());
+                                } catch(e) {
+                                    console.error('Error creating polyline:', e);
+                                    console.error('Error stack:', e.stack);
+                                }
+                            } else {
+                                console.error('L.polyline is not available');
+                            }
+                        }, 100);
+                    })();
+                `;
+                iframeDoc.body.appendChild(script);
+                console.log('Route drawing script injected');
+                
+            } catch (e) {
+                console.error('Error in drawRoute:', e);
+            }
+        }
+        
         function getMonthColor(month) {
             const monthName = month.split(' ')[0];
             const colors = {
@@ -1834,10 +2184,17 @@ if __name__ == '__main__':
                     });
                     availableYears = Array.from(years).sort((a, b) => b - a);
                     
-                    // Select all by default
-                    selectedYears = new Set(availableYears);
-                    selectedMonths = new Set(['January', 'February', 'March', 'April', 'May', 'June',
-                                              'July', 'August', 'September', 'October', 'November', 'December']);
+                    // Check if we have saved filters, otherwise select all by default
+                    const savedYears = localStorage.getItem('selectedYears');
+                    const savedMonths = localStorage.getItem('selectedMonths');
+                    
+                    if (!savedYears) {
+                        selectedYears = new Set(availableYears);
+                    }
+                    if (!savedMonths) {
+                        selectedMonths = new Set(['January', 'February', 'March', 'April', 'May', 'June',
+                                                  'July', 'August', 'September', 'October', 'November', 'December']);
+                    }
                     
                     renderYearFilters();
                     renderMonthFilters();
@@ -1855,7 +2212,10 @@ if __name__ == '__main__':
             
             availableYears.forEach(year => {
                 const tag = document.createElement('div');
-                tag.className = 'year-tag selected';
+                tag.className = 'year-tag';
+                if (selectedYears.has(year)) {
+                    tag.classList.add('selected');
+                }
                 tag.textContent = year;
                 tag.onclick = () => toggleYear(year, tag);
                 container.appendChild(tag);
@@ -1872,13 +2232,23 @@ if __name__ == '__main__':
             
             monthNames.forEach(monthName => {
                 const tag = document.createElement('div');
-                tag.className = 'month-tag selected';
+                tag.className = 'month-tag';
                 tag.textContent = monthName;
                 const color = getMonthColor(monthName);
-                tag.style.backgroundColor = color + '20';
-                tag.style.color = '#333';
-                tag.style.borderColor = color;
-                tag.style.fontWeight = '600';
+                
+                if (selectedMonths.has(monthName)) {
+                    tag.classList.add('selected');
+                    tag.style.backgroundColor = color + '20';
+                    tag.style.color = '#333';
+                    tag.style.borderColor = color;
+                    tag.style.fontWeight = '600';
+                } else {
+                    tag.style.backgroundColor = 'white';
+                    tag.style.color = '#666';
+                    tag.style.borderColor = '#ddd';
+                    tag.style.fontWeight = 'normal';
+                }
+                
                 tag.onclick = () => toggleMonth(monthName, tag);
                 container.appendChild(tag);
             });
@@ -1959,6 +2329,9 @@ if __name__ == '__main__':
                 return;
             }
             
+            // Save filter selections
+            saveConfig();
+            
             document.getElementById('loading').style.display = 'block';
             document.getElementById('loadingText').textContent = 'Preparing data...';
             document.getElementById('loadingDetail').textContent = 'Filtering locations by selected years and months';
@@ -2002,9 +2375,14 @@ if __name__ == '__main__':
                         document.getElementById('loading').style.display = 'none';
                         // Apply marker style based on saved config
                         setTimeout(() => {
-                            const checkbox = document.getElementById('dotStyleCheckbox');
-                            if (checkbox && checkbox.checked) {
+                            const dotCheckbox = document.getElementById('dotStyleCheckbox');
+                            if (dotCheckbox && dotCheckbox.checked) {
                                 toggleMarkerStyle();
+                            }
+                            
+                            const routeCheckbox = document.getElementById('showRouteCheckbox');
+                            if (routeCheckbox && routeCheckbox.checked) {
+                                toggleRoute();
                             }
                         }, 500);
                     }, 300);
@@ -3074,4 +3452,4 @@ if __name__ == '__main__':
     print("Open your browser and go to: http://localhost:5001")
     print("\nPress Ctrl+C to stop the server\n")
     
-    app.run(debug=False, host='0.0.0.0', port=5001)
+    app.run(debug=True, host='0.0.0.0', port=5001)
