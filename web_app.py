@@ -764,6 +764,32 @@ def generate_filtered_map():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/clear_cache', methods=['POST'])
+def clear_cache():
+    """Clear the photo extraction cache."""
+    try:
+        cache_file = Path(__file__).parent / '.extraction_cache.json'
+        
+        if cache_file.exists():
+            cache_file.unlink()
+            print(f"✓ Cache cleared: {cache_file}")
+            return jsonify({
+                'success': True, 
+                'message': 'Cache cleared successfully',
+                'file': str(cache_file)
+            })
+        else:
+            return jsonify({
+                'success': True,
+                'message': 'No cache file found',
+                'file': str(cache_file)
+            })
+            
+    except Exception as e:
+        print(f"✗ Error clearing cache: {e}")
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
 @app.route('/filtered_map')
 def view_filtered_map():
     """Serve the filtered map."""
@@ -1574,6 +1600,25 @@ if __name__ == '__main__':
                     </label>
                 </div>
             </div>
+            
+            <!-- Cache Management Section -->
+            <div class="filter-group" style="margin-top: 20px; padding-top: 20px; border-top: 2px solid #e0e0e0;">
+                <div class="filter-group-title">🗑️ Cache Management</div>
+                <button class="btn-small" style="width: 100%; margin-top: 10px; background-color: #f44336; color: white; border: none;" onclick="confirmClearCache()">Clear Photo Cache</button>
+                <p style="font-size: 11px; color: #666; margin-top: 8px; line-height: 1.4;">This will remove all cached photo metadata. Next extraction will re-scan all photos.</p>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Confirmation Dialog -->
+    <div id="confirmDialog" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); z-index: 10000; align-items: center; justify-content: center;">
+        <div style="background: white; padding: 30px; border-radius: 8px; max-width: 400px; margin: 20px; box-shadow: 0 4px 20px rgba(0,0,0,0.3);">
+            <h3 style="margin: 0 0 15px 0; color: #333;">⚠️ Clear Cache?</h3>
+            <p style="margin: 0 0 20px 0; color: #666; line-height: 1.5;">Are you sure you want to clear the photo cache? This action cannot be undone. The next extraction will need to re-scan all photos.</p>
+            <div style="display: flex; gap: 10px; justify-content: flex-end;">
+                <button class="btn-small" style="background-color: #ccc; color: #333;" onclick="closeConfirmDialog()">Cancel</button>
+                <button class="btn-small" style="background-color: #f44336; color: white;" onclick="clearCache()">Yes, Clear Cache</button>
+            </div>
         </div>
     </div>
     
@@ -2138,6 +2183,61 @@ if __name__ == '__main__':
                 console.error('Error in drawRoute:', e);
             }
         }
+        
+        // Cache management functions
+        function confirmClearCache() {
+            const dialog = document.getElementById('confirmDialog');
+            if (dialog) {
+                dialog.style.display = 'flex';
+                // Prevent body scroll when dialog is open
+                document.body.style.overflow = 'hidden';
+            }
+        }
+        
+        function closeConfirmDialog() {
+            const dialog = document.getElementById('confirmDialog');
+            if (dialog) {
+                dialog.style.display = 'none';
+                document.body.style.overflow = '';
+            }
+        }
+        
+        async function clearCache() {
+            try {
+                const response = await fetch('/clear_cache', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    }
+                });
+                
+                const result = await response.json();
+                
+                if (result.success) {
+                    alert('✓ Cache cleared successfully!\n\nThe photo cache has been deleted. Next extraction will re-scan all photos.');
+                    closeConfirmDialog();
+                } else {
+                    alert('Error: ' + (result.error || 'Failed to clear cache'));
+                }
+            } catch (error) {
+                console.error('Error clearing cache:', error);
+                alert('Error: Failed to clear cache. Please try again.');
+            }
+        }
+        
+        // Close dialog on escape key
+        document.addEventListener('keydown', function(e) {
+            if (e.key === 'Escape') {
+                closeConfirmDialog();
+            }
+        });
+        
+        // Close dialog when clicking outside
+        document.getElementById('confirmDialog')?.addEventListener('click', function(e) {
+            if (e.target === this) {
+                closeConfirmDialog();
+            }
+        });
         
         function getMonthColor(month) {
             const monthName = month.split(' ')[0];
