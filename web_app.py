@@ -39,6 +39,71 @@ processing_status = {
 }
 
 
+def get_unified_data_path():
+    """Get path to unified data storage file."""
+    return Path(__file__).parent / 'travel_data.json'
+
+
+def load_unified_data():
+    """Load data from unified storage, migrating from old format if needed."""
+    data_file = get_unified_data_path()
+    
+    if not data_file.exists():
+        # Try migration
+        if migrate_to_unified_storage():
+            return load_unified_data()
+        
+        # Return empty structure
+        return {
+            'version': '1.0',
+            'metadata': {
+                'created': None,
+                'last_updated': None,
+                'total_files': 0,
+                'total_locations': 0
+            },
+            'cache': {},
+            'locations': [],
+            'user_preferences': {
+                'filters': {
+                    'selectedYears': [],
+                    'selectedMonths': []
+                },
+                'map_config': {
+                    'showMarkersAsDots': False,
+                    'showRoute': False,
+                    'routeOrder': 'chronological'
+                }
+            }
+        }
+    
+    try:
+        with open(data_file, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except Exception as e:
+        print(f"Error loading unified data: {e}")
+        return None
+
+
+def save_unified_data(data):
+    """Save data to unified storage."""
+    import time
+    data_file = get_unified_data_path()
+    
+    # Update metadata
+    data['metadata']['last_updated'] = time.strftime('%Y-%m-%d %H:%M:%S')
+    data['metadata']['total_files'] = len(data.get('cache', {}))
+    data['metadata']['total_locations'] = len(data.get('locations', []))
+    
+    try:
+        with open(data_file, 'w', encoding='utf-8') as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+        return True
+    except Exception as e:
+        print(f"Error saving unified data: {e}")
+        return False
+
+
 def run_extraction(paths):
     """Run the extraction script with given paths."""
     global processing_status
@@ -84,7 +149,6 @@ def run_extraction(paths):
         # Import the extraction functions
         sys.path.insert(0, str(Path(__file__).parent))
         from extract_travel_locations import process_media_files
-        from lib.csv_writer import write_location_csv
         
         update_progress('📂 Scanning folders and reading files')
         
@@ -97,84 +161,71 @@ def run_extraction(paths):
             return
         
         processing_status['current_step'] = 'writing'
+        update_progress('💾 Saving to unified storage')
         
-        # Generate output filename
-        output_file = Path(__file__).parent / 'travel_locations.csv'
+        # Load existing unified data or create new
+        unified_data = load_unified_data()
         
-        # Load existing data if available
-        existing_data = {}
-        if output_file.exists():
-            update_progress('📖 Loading existing location data')
-            try:
-                import csv
-                with open(output_file, 'r', encoding='utf-8') as f:
-                    reader = csv.DictReader(f)
-                    for row in reader:
-                        month = row['month']
-                        # Support both old 'location' and new 'cluster_id' formats
-                        cluster_id = row.get('cluster_id', row.get('location', 'unknown'))
-                        if month not in existing_data:
-                            existing_data[month] = {}
-                        if cluster_id not in existing_data[month]:
-                            existing_data[month][cluster_id] = {
-                                'coords': [],
-                                'folders': set(),
-                                'photos': [],
-                                'dates': []
-                            }
-                        existing_data[month][cluster_id]['coords'].append(
-                            (float(row['latitude']), float(row['longitude']))
-                        )
-                        folder_paths = row.get('folder_paths', '')
-                        if folder_paths:
-                            existing_data[month][cluster_id]['folders'].update(
-                                folder_paths.split('\n')
-                            )
-                        photo_paths = row.get('photos', '')
-                        if photo_paths:
-                            existing_data[month][cluster_id]['photos'].extend(
-                                photo_paths.split('\n')
-                            )
-            except Exception as e:
-                update_progress(f'⚠️  Could not load existing data: {str(e)}')
-        
-        # Merge new data with existing data
-        merged_data = existing_data.copy()
+        # Merge new location data with existing
         for month, clusters in location_data.items():
-            if month not in merged_data:
-                merged_data[month] = {}
             for cluster_id, data in clusters.items():
-                if cluster_id not in merged_data[month]:
-                    merged_data[month][cluster_id] = {
-                        'coords': [],
-                        'folders': set(),
-                        'photos': [],
-                        'dates': []
-                    }
-                # Merge coordinates, folders, and photos
-                merged_data[month][cluster_id]['coords'].extend(data['coords'])
-                merged_data[month][cluster_id]['folders'].update(data['folders'])
-                # Avoid duplicate photos
-                existing_photos = set(merged_data[month][cluster_id]['photos'])
-                for photo in data['photos']:
-                    if photo not in existing_photos:
-                        merged_data[month][cluster_id]['photos'].append(photo)
-                # Merge dates if available
-                if 'dates' in data:
-                    merged_data[month][cluster_id]['dates'].extend(data['dates'])
+                # Calculate average coordinates for this cluster
+                coords = data['coords']
+                avg_lat = sum(c[0] for c in coords) / len(coords)
+                avg_lon = sum(c[1] for c in coords) / len(coords)
+                
+                # Check if this cluster already exists
+                existing_cluster = None
+                for loc in unified_data['locations']:
+                    if (loc.get('month') == month and 
+                        abs(loc.get('latitude', 0) - avg_lat) < 0.01 and
+                        abs(loc.get('longitude', 0) - avg_lon) < 0.01):
+                        existing_cluster = loc
+                        break
+                
+                if existing_cluster:
+                    # Merge with existing cluster
+                    existing_photos = set(existing_cluster.get('photos', []))
+                    for photo in data['photos']:
+                        if photo not in existing_photos:
+                            existing_cluster['photos'].append(photo)
+                            existing_photos.add(photo)
+                else:
+                    # Add new cluster
+                    unified_data['locations'].append({
+                        'month': month,
+                        'cluster_id': cluster_id,
+                        'latitude': avg_lat,
+                        'longitude': avg_lon,
+                        'photos': data['photos']
+                    })
         
-        update_progress(f'📝 Writing CSV with {len(merged_data)} months')
-        write_location_csv(merged_data, str(output_file))
+        # Update metadata
+        unified_data['metadata']['total_locations'] = len(unified_data['locations'])
+        
+        # Save unified data
+        save_unified_data(unified_data)
         
         processing_status['current_step'] = 'mapping'
         update_progress('🗺️ Generating interactive map')
         
-        # Generate map
-        from visualize_map import create_map, parse_csv
+        # Generate map from unified storage
+        from visualize_map import create_map
         
-        locations = parse_csv(str(output_file))
+        # Convert unified data to format expected by create_map
+        locations_for_map = []
+        for loc in unified_data['locations']:
+            folders = list(set(str(Path(photo).parent) for photo in loc.get('photos', [])))
+            locations_for_map.append({
+                'month': loc.get('month', 'Unknown'),
+                'location': f"Cluster at ({loc['latitude']:.4f}, {loc['longitude']:.4f})",
+                'latitude': loc['latitude'],
+                'longitude': loc['longitude'],
+                'folders': folders
+            })
+        
         map_file = Path(__file__).parent / 'travel_map.html'
-        create_map(locations, str(map_file), radius_km=50)
+        create_map(locations_for_map, str(map_file), radius_km=50)
         
         end_time = time.time()
         duration = end_time - start_time
@@ -252,9 +303,11 @@ def status():
 @app.route('/map')
 def view_map():
     """Render the map view page with filters."""
-    csv_file = Path(__file__).parent / 'travel_locations.csv'
+    base_path = Path(__file__).parent
+    unified_data_file = base_path / 'travel_data.json'
     
-    if not csv_file.exists():
+    # Check if unified data exists
+    if not unified_data_file.exists():
         return "Map not yet generated. Please run extraction first.", 404
     
     return render_template('map_view.html')
@@ -262,70 +315,56 @@ def view_map():
 
 @app.route('/locations')
 def get_locations():
-    """Get all clusters from CSV with photo metadata from cache."""
-    csv_file = Path(__file__).parent / 'travel_locations.csv'
-    cache_file = Path(__file__).parent / '.extraction_cache.json'
+    """Get all clusters from unified storage."""
+    # Load from unified storage
+    data = load_unified_data()
     
-    if not csv_file.exists():
-        return jsonify({'error': 'CSV not yet generated'}), 404
+    if not data or not data.get('locations'):
+        return jsonify({'error': 'No location data available'}), 404
+        
+        if not data or not data.get('locations'):
+            return jsonify({'error': 'Failed to load location data'}), 500
     
-    # Load cache for photo metadata
-    photo_cache = {}
-    if cache_file.exists():
-        try:
-            from lib.cache import ExtractionCache
-            cache = ExtractionCache(str(cache_file))
-            # Build a quick lookup map: photo_path -> cached_data
-            for file_key, file_data in cache.cache.get('files', {}).items():
-                photo_path = file_data.get('path')
-                if photo_path:
-                    photo_cache[photo_path] = file_data.get('data', {})
-        except Exception as e:
-            print(f"Warning: Could not load cache: {e}")
-    
-    import csv
+    photo_cache = data.get('cache', {})
     locations = []
     months = set()
     
-    with open(csv_file, 'r', encoding='utf-8') as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            lat = float(row.get('latitude', 0)) if row.get('latitude') else None
-            lon = float(row.get('longitude', 0)) if row.get('longitude') else None
+    for loc_data in data.get('locations', []):
+        lat = loc_data.get('latitude')
+        lon = loc_data.get('longitude')
+        
+        if lat and lon:
+            photos = loc_data.get('photos', [])
             
-            if lat and lon:
-                photos = row.get('photos', '').split('\n') if row.get('photos') else []
-                photos = [p.strip() for p in photos if p.strip()]  # Filter empty lines
-                
-                # Enrich photos with cache metadata
-                enriched_photos = []
-                for photo_path in photos:
-                    photo_data = {'path': photo_path}
-                    if photo_path in photo_cache:
-                        cached = photo_cache[photo_path]
-                        photo_data['cluster_id'] = cached.get('cluster_id')
-                        photo_data['lat'] = cached.get('lat')
-                        photo_data['lon'] = cached.get('lon')
-                        photo_data['date'] = cached.get('date')
-                        photo_data['media_type'] = cached.get('media_type', 'photo')  # Default to 'photo' if not set
-                    else:
-                        photo_data['media_type'] = 'photo'  # Default for items not in cache
-                    enriched_photos.append(photo_data)
-                
-                # Use cluster_id if available, otherwise fall back to 'location' for backwards compatibility
-                cluster_id = row.get('cluster_id', row.get('location', f'cluster_unknown'))
-                
-                locations.append({
-                    'month': row['month'],
-                    'cluster_id': cluster_id,
-                    'location': f"Cluster at ({lat:.4f}, {lon:.4f})",  # Display name
-                    'latitude': lat,
-                    'longitude': lon,
-                    'folders': row['folder_paths'].split('\n') if row['folder_paths'] else [],
-                    'photo_count': len(photos),
-                    'photos': enriched_photos  # Now includes cluster metadata
-                })
-                months.add(row['month'])
+            # Enrich photos with cache metadata
+            enriched_photos = []
+            for photo_path in photos:
+                photo_data = {'path': photo_path}
+                if photo_path in photo_cache:
+                    cached = photo_cache[photo_path]
+                    photo_data['cluster_id'] = cached.get('cluster_id')
+                    photo_data['lat'] = cached.get('lat')
+                    photo_data['lon'] = cached.get('lon')
+                    photo_data['date'] = cached.get('date')
+                    photo_data['media_type'] = cached.get('media_type', 'photo')
+                else:
+                    photo_data['media_type'] = 'photo'
+                enriched_photos.append(photo_data)
+            
+            cluster_id = loc_data.get('cluster_id', f'cluster_unknown')
+            month = loc_data.get('month', 'Unknown')
+            months.add(month)
+            
+            locations.append({
+                'month': month,
+                'cluster_id': cluster_id,
+                'location': f"Cluster at ({lat:.4f}, {lon:.4f})",
+                'latitude': lat,
+                'longitude': lon,
+                'folders': loc_data.get('folder_paths', []),
+                'photo_count': len(enriched_photos),
+                'photos': enriched_photos
+            })
     
     return jsonify({
         'locations': locations,
@@ -333,7 +372,7 @@ def get_locations():
     })
 
 
-@app.route('/photo_metadata/<path:photo_path>')
+@app.route('/photo_metadata/<path:photo_path>', strict_slashes=False)
 def get_photo_metadata(photo_path):
     """Get comprehensive EXIF metadata for a photo."""
     try:
@@ -410,32 +449,14 @@ def geocode_cluster():
             
             cache.save()
         
-        # Update CSV file
-        csv_file = Path(__file__).parent / 'travel_locations.csv'
-        if csv_file.exists():
-            import csv
-            import tempfile
-            
-            # Read and update CSV
-            rows = []
-            with open(csv_file, 'r', encoding='utf-8') as f:
-                reader = csv.DictReader(f)
-                fieldnames = reader.fieldnames
-                
-                # Add location_name field if not present
-                if 'location_name' not in fieldnames:
-                    fieldnames = list(fieldnames) + ['location_name']
-                
-                for row in reader:
-                    if row['cluster_id'] == cluster_id and row['month'] == month:
-                        row['location_name'] = location_name
-                    rows.append(row)
-            
-            # Write back
-            with open(csv_file, 'w', newline='', encoding='utf-8') as f:
-                writer = csv.DictWriter(f, fieldnames=fieldnames)
-                writer.writeheader()
-                writer.writerows(rows)
+        # Update unified storage
+        unified_data = load_unified_data()
+        for loc in unified_data.get('locations', []):
+            if (loc.get('cluster_id') == cluster_id and 
+                loc.get('month') == month):
+                loc['location_name'] = location_name
+        
+        save_unified_data(unified_data)
         
         return jsonify({'success': True, 'location': location_name})
         
@@ -445,7 +466,7 @@ def geocode_cluster():
         return jsonify({'success': False, 'error': str(e)})
 
 
-@app.route('/photo/<path:photo_path>')
+@app.route('/photo/<path:photo_path>', strict_slashes=False)
 def serve_photo(photo_path):
     """Serve a photo file."""
     try:
@@ -453,9 +474,15 @@ def serve_photo(photo_path):
         from urllib.parse import unquote
         decoded_path = unquote(photo_path)
         
+        print(f"[PHOTO] Raw path: {photo_path}")
+        print(f"[PHOTO] Decoded path: {decoded_path}")
+        
         # Ensure absolute path starts with /
         if not decoded_path.startswith('/'):
             decoded_path = '/' + decoded_path
+            
+        print(f"[PHOTO] Final path: {decoded_path}")
+        print(f"[PHOTO] File exists: {os.path.exists(decoded_path)}")
             
         if not os.path.exists(decoded_path) or not os.path.isfile(decoded_path):
             return f"Photo not found: {decoded_path}", 404
@@ -490,17 +517,6 @@ def serve_photo(photo_path):
         return f"Error: {str(e)}", 500
 
 
-@app.route('/csv')
-def download_csv():
-    """Download the generated CSV."""
-    csv_file = Path(__file__).parent / 'travel_locations.csv'
-    
-    if not csv_file.exists():
-        return "CSV not yet generated. Please run extraction first.", 404
-    
-    return send_file(str(csv_file), as_attachment=True)
-
-
 @app.route('/generate_filtered_map', methods=['POST'])
 def generate_filtered_map():
     """Generate a map with filtered locations and return HTML."""
@@ -509,7 +525,11 @@ def generate_filtered_map():
         locations = data.get('locations', [])
         selected_months = data.get('months', [])
         
+        print(f"[FILTERED_MAP] Received {len(locations)} locations")
+        print(f"[FILTERED_MAP] Selected months: {selected_months}")
+        
         if not locations:
+            print("[FILTERED_MAP] ERROR: No locations provided")
             return jsonify({'error': 'No locations provided'}), 400
         
         # Import folium and create map
@@ -783,28 +803,294 @@ def generate_filtered_map():
 
 @app.route('/clear_cache', methods=['POST'])
 def clear_cache():
-    """Clear the photo extraction cache."""
+    """Clear all data including the unified storage file."""
     try:
-        cache_file = Path(__file__).parent / '.extraction_cache.json'
+        base_path = Path(__file__).parent
+        files_to_clear = [
+            base_path / 'travel_data.json',  # Unified storage
+            base_path / '.extraction_cache.json',  # EXIF cache
+            base_path / 'travel_map.html',
+            base_path / 'filtered_map.html'
+        ]
         
-        if cache_file.exists():
-            cache_file.unlink()
-            print(f"✓ Cache cleared: {cache_file}")
+        cleared_files = []
+        for file_path in files_to_clear:
+            if file_path.exists():
+                file_path.unlink()
+                cleared_files.append(file_path.name)
+                print(f"✓ Deleted: {file_path.name}")
+        
+        if cleared_files:
             return jsonify({
                 'success': True, 
-                'message': 'Cache cleared successfully',
-                'file': str(cache_file)
+                'message': f'All data cleared successfully. Deleted: {", ".join(cleared_files)}',
+                'files': cleared_files
             })
         else:
             return jsonify({
                 'success': True,
-                'message': 'No cache file found',
-                'file': str(cache_file)
+                'message': 'No data files found to clear'
             })
             
     except Exception as e:
         print(f"✗ Error clearing cache: {e}")
         return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@app.route('/export_data', methods=['GET'])
+def export_data():
+    """Export all travel data as a single JSON file."""
+    try:
+        base_path = Path(__file__).parent
+        data_file = base_path / 'travel_data.json'
+        
+        if not data_file.exists():
+            # Try to migrate from old format
+            migrate_to_unified_storage()
+        
+        if data_file.exists():
+            # Generate filename with timestamp
+            from datetime import datetime
+            timestamp = datetime.now().strftime('%Y-%m-%d')
+            return send_file(
+                str(data_file),
+                mimetype='application/json',
+                as_attachment=True,
+                download_name=f'travel_data_{timestamp}.json'
+            )
+        else:
+            return jsonify({
+                'success': False,
+                'error': 'No data available to export. Please extract locations first.'
+            }), 404
+            
+    except Exception as e:
+        print(f"✗ Error exporting data: {e}")
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@app.route('/import_data', methods=['POST'])
+def import_data():
+    """Import travel data from uploaded JSON file."""
+    try:
+        if 'file' not in request.files:
+            return jsonify({'success': False, 'error': 'No file uploaded'}), 400
+        
+        file = request.files['file']
+        
+        if file.filename == '':
+            return jsonify({'success': False, 'error': 'No file selected'}), 400
+        
+        if not file.filename.endswith('.json'):
+            return jsonify({'success': False, 'error': 'File must be a JSON file'}), 400
+        
+        # Read and validate JSON
+        try:
+            data = json.load(file)
+        except json.JSONDecodeError as e:
+            return jsonify({'success': False, 'error': f'Invalid JSON file: {str(e)}'}), 400
+        
+        # Validate structure
+        required_keys = ['version', 'metadata', 'cache', 'locations']
+        if not all(key in data for key in required_keys):
+            return jsonify({
+                'success': False, 
+                'error': 'Invalid data structure. Missing required keys.'
+            }), 400
+        
+        # Save to unified storage
+        base_path = Path(__file__).parent
+        data_file = base_path / 'travel_data.json'
+        
+        with open(data_file, 'w', encoding='utf-8') as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+        
+        print(f"✓ Data imported successfully from {file.filename}")
+        
+        # Get stats
+        cache_count = len(data.get('cache', {}))
+        locations_count = len(data.get('locations', []))
+        
+        # Generate map from imported data
+        try:
+            from visualize_map import create_map
+            
+            # Create location list in the format expected by create_map
+            locations_for_map = []
+            for loc in data.get('locations', []):
+                if loc.get('latitude') and loc.get('longitude'):
+                    # Extract unique folder paths from photos
+                    folders = list(set(
+                        str(Path(photo).parent) for photo in loc.get('photos', [])
+                    ))
+                    
+                    locations_for_map.append({
+                        'month': loc.get('month', 'Unknown'),
+                        'location': f"Cluster at ({loc['latitude']:.4f}, {loc['longitude']:.4f})",
+                        'latitude': loc['latitude'],
+                        'longitude': loc['longitude'],
+                        'folders': folders  # create_map expects 'folders' not 'photos'
+                    })
+            
+            if locations_for_map:
+                map_file = base_path / 'travel_map.html'
+                create_map(locations_for_map, str(map_file))
+                print(f"✓ Map generated with {len(locations_for_map)} locations")
+        except Exception as e:
+            print(f"Warning: Could not generate map: {e}")
+            import traceback
+            traceback.print_exc()
+        
+        return jsonify({
+            'success': True,
+            'message': f'Data imported successfully! {cache_count} cached files, {locations_count} locations.',
+            'stats': {
+                'cached_files': cache_count,
+                'locations': locations_count
+            }
+        })
+            
+    except Exception as e:
+        print(f"✗ Error importing data: {e}")
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+def migrate_to_unified_storage():
+    """Migrate from old separate files to unified storage."""
+    try:
+        base_path = Path(__file__).parent
+        data = {
+            'version': '1.0',
+            'metadata': {
+                'created': None,
+                'last_updated': None,
+                'total_files': 0,
+                'total_locations': 0
+            },
+            'cache': {},
+            'locations': [],
+            'user_preferences': {
+                'filters': {
+                    'selectedYears': [],
+                    'selectedMonths': []
+                },
+                'map_config': {
+                    'showMarkersAsDots': False,
+                    'showRoute': False,
+                    'routeOrder': 'chronological'
+                }
+            }
+        }
+        
+        # Load cache
+        cache_file = base_path / '.extraction_cache.json'
+        if cache_file.exists():
+            with open(cache_file, 'r', encoding='utf-8') as f:
+                old_cache = json.load(f)
+                data['cache'] = old_cache.get('files', {})
+        
+        # Load locations from CSV
+        csv_file = base_path / 'travel_locations.csv'
+        if csv_file.exists():
+            import csv
+            with open(csv_file, 'r', encoding='utf-8') as f:
+                reader = csv.DictReader(f)
+                for row in reader:
+                    photos = row.get('photos', '').split('\n') if row.get('photos') else []
+                    data['locations'].append({
+                        'month': row.get('month', ''),
+                        'cluster_id': row.get('cluster_id', row.get('location', '')),
+                        'latitude': float(row['latitude']) if row.get('latitude') else None,
+                        'longitude': float(row['longitude']) if row.get('longitude') else None,
+                        'photos': [p.strip() for p in photos if p.strip()]
+                    })
+        
+        # Update metadata
+        import time
+        data['metadata']['last_updated'] = time.strftime('%Y-%m-%d %H:%M:%S')
+        data['metadata']['total_files'] = len(data['cache'])
+        data['metadata']['total_locations'] = len(data['locations'])
+        
+        # Save unified file
+        unified_file = base_path / 'travel_data.json'
+        with open(unified_file, 'w', encoding='utf-8') as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+        
+        print(f"✓ Migrated to unified storage: {len(data['cache'])} files, {len(data['locations'])} locations")
+        return True
+        
+    except Exception as e:
+        print(f"✗ Migration failed: {e}")
+        return False
+
+
+@app.route('/save_preferences', methods=['POST'])
+def save_preferences():
+    """Save user preferences to unified storage."""
+    try:
+        prefs = request.json
+        
+        # Load unified data
+        data = load_unified_data()
+        
+        # Ensure user_preferences exists
+        if 'user_preferences' not in data:
+            data['user_preferences'] = {
+                'filters': {},
+                'map_config': {}
+            }
+        
+        # Update preferences
+        if 'filters' in prefs:
+            data['user_preferences']['filters'] = prefs['filters']
+        
+        if 'map_config' in prefs:
+            data['user_preferences']['map_config'] = prefs['map_config']
+        
+        # Save
+        save_unified_data(data)
+        
+        return jsonify({'success': True})
+        
+    except Exception as e:
+        print(f"Error saving preferences: {e}")
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@app.route('/get_preferences', methods=['GET'])
+def get_preferences():
+    """Get user preferences from unified storage."""
+    try:
+        data = load_unified_data()
+        
+        # Return preferences or defaults
+        prefs = data.get('user_preferences', {
+            'filters': {
+                'selectedYears': [],
+                'selectedMonths': []
+            },
+            'map_config': {
+                'showMarkersAsDots': False,
+                'showRoute': False,
+                'routeOrder': 'chronological'
+            }
+        })
+        
+        return jsonify(prefs)
+        
+    except Exception as e:
+        print(f"Error loading preferences: {e}")
+        return jsonify({
+            'filters': {
+                'selectedYears': [],
+                'selectedMonths': []
+            },
+            'map_config': {
+                'showMarkersAsDots': False,
+                'showRoute': False,
+                'routeOrder': 'chronological'
+            }
+        })
 
 
 @app.route('/filtered_map')
@@ -1621,8 +1907,11 @@ if __name__ == '__main__':
             <!-- Cache Management Section -->
             <div class="filter-group" style="margin-top: 20px; padding-top: 20px; border-top: 2px solid #e0e0e0;">
                 <div class="filter-group-title">🗑️ Cache Management</div>
-                <button class="btn-small" style="width: 100%; margin-top: 10px; background-color: #f44336; color: white; border: none;" onclick="confirmClearCache()">Clear Photo Cache</button>
-                <p style="font-size: 11px; color: #666; margin-top: 8px; line-height: 1.4;">This will remove all cached photo metadata. Next extraction will re-scan all photos.</p>
+                <div style="display: flex; gap: 10px; align-items: center; margin-top: 10px;">
+                    <button class="btn-small" style="flex: 1; background-color: #f44336; color: white; border: none;" onclick="confirmClearCache()">Clear All Cache & Data</button>
+                    <button class="btn-small" style="width: 40px; height: 40px; padding: 0; background-color: white; color: #667eea; border: 2px solid #667eea; font-size: 18px;" onclick="exportData()" title="Export Data">💾</button>
+                </div>
+                <p style="font-size: 11px; color: #666; margin-top: 8px; line-height: 1.4;">This will remove all data. Export first to create a backup.</p>
             </div>
         </div>
     </div>
@@ -1630,11 +1919,11 @@ if __name__ == '__main__':
     <!-- Confirmation Dialog -->
     <div id="confirmDialog" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); z-index: 10000; align-items: center; justify-content: center;">
         <div style="background: white; padding: 30px; border-radius: 8px; max-width: 400px; margin: 20px; box-shadow: 0 4px 20px rgba(0,0,0,0.3);">
-            <h3 style="margin: 0 0 15px 0; color: #333;">⚠️ Clear Cache?</h3>
-            <p style="margin: 0 0 20px 0; color: #666; line-height: 1.5;">Are you sure you want to clear the photo cache? This action cannot be undone. The next extraction will need to re-scan all photos.</p>
+            <h3 style="margin: 0 0 15px 0; color: #333;">⚠️ Clear All Data?</h3>
+            <p style="margin: 0 0 20px 0; color: #666; line-height: 1.5;">This will delete:<br>• All travel data (travel_data.json)<br>• Legacy cache files<br>• Generated maps<br><br>This action cannot be undone. You can export your data before clearing to create a backup.</p>
             <div style="display: flex; gap: 10px; justify-content: flex-end;">
                 <button class="btn-small" style="background-color: #ccc; color: #333;" onclick="closeConfirmDialog()">Cancel</button>
-                <button class="btn-small" style="background-color: #f44336; color: white;" onclick="clearCache()">Yes, Clear Cache</button>
+                <button class="btn-small" style="background-color: #f44336; color: white;" onclick="clearCache()">Yes, Clear All</button>
             </div>
         </div>
     </div>
@@ -1721,91 +2010,95 @@ if __name__ == '__main__':
         let locationPhotos = {};  // Store photos for each location
         
         // Load locations on page load
-        window.addEventListener('load', () => {
-            loadLocations();
-            loadConfig();
+        window.addEventListener('load', async () => {
+            await loadConfig();  // Load config first
+            loadLocations();     // Then load locations
         });
         
-        // Save config to localStorage
-        function saveConfig() {
+        // Save config to server
+        async function saveConfig() {
             const dotCheckbox = document.getElementById('dotStyleCheckbox');
             const routeCheckbox = document.getElementById('showRouteCheckbox');
             const routeOrder = document.querySelector('input[name="routeOrder"]:checked')?.value || 'chronological';
             
-            localStorage.setItem('showMarkersAsDots', dotCheckbox.checked);
-            localStorage.setItem('showRoute', routeCheckbox.checked);
-            localStorage.setItem('routeOrder', routeOrder);
+            const preferences = {
+                map_config: {
+                    showMarkersAsDots: dotCheckbox.checked,
+                    showRoute: routeCheckbox.checked,
+                    routeOrder: routeOrder
+                },
+                filters: {
+                    selectedYears: Array.from(selectedYears),
+                    selectedMonths: Array.from(selectedMonths)
+                }
+            };
             
-            // Save filter selections
-            localStorage.setItem('selectedYears', JSON.stringify(Array.from(selectedYears)));
-            localStorage.setItem('selectedMonths', JSON.stringify(Array.from(selectedMonths)));
+            try {
+                await fetch('/save_preferences', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(preferences)
+                });
+            } catch (error) {
+                console.error('Error saving preferences:', error);
+            }
         }
         
-        // Load config from localStorage
-        function loadConfig() {
-            const showAsDots = localStorage.getItem('showMarkersAsDots') === 'true';
-            const showRoute = localStorage.getItem('showRoute') === 'true';
-            const routeOrder = localStorage.getItem('routeOrder') || 'chronological';
-            
-            const dotCheckbox = document.getElementById('dotStyleCheckbox');
-            if (dotCheckbox) {
-                dotCheckbox.checked = showAsDots;
-                // Apply the saved preference to the map
-                if (showAsDots) {
-                    // Wait a bit for map to load
-                    setTimeout(() => {
-                        toggleMarkerStyle();
-                    }, 1000);
-                }
-            }
-            
-            const routeCheckbox = document.getElementById('showRouteCheckbox');
-            if (routeCheckbox) {
-                routeCheckbox.checked = showRoute;
+        // Load config from server
+        async function loadConfig() {
+            try {
+                const response = await fetch('/get_preferences');
+                const prefs = await response.json();
                 
-                // Set route order radio button
-                const routeOrderRadio = document.querySelector(`input[name="routeOrder"][value="${routeOrder}"]`);
-                if (routeOrderRadio) {
-                    routeOrderRadio.checked = true;
-                }
+                const showAsDots = prefs.map_config?.showMarkersAsDots || false;
+                const showRoute = prefs.map_config?.showRoute || false;
+                const routeOrder = prefs.map_config?.routeOrder || 'chronological';
                 
-                // Show/hide route options based on checkbox state
-                const routeOptions = document.getElementById('routeOptions');
-                if (routeOptions) {
-                    routeOptions.style.display = showRoute ? 'block' : 'none';
-                }
-                
-                if (showRoute) {
-                    setTimeout(() => {
-                        toggleRoute();
-                    }, 1000);
-                }
-            }
-            
-            // Load filter selections
-            const savedYears = localStorage.getItem('selectedYears');
-            const savedMonths = localStorage.getItem('selectedMonths');
-            
-            if (savedYears) {
-                try {
-                    const years = JSON.parse(savedYears);
-                    if (years && years.length > 0) {
-                        selectedYears = new Set(years);
+                const dotCheckbox = document.getElementById('dotStyleCheckbox');
+                if (dotCheckbox) {
+                    dotCheckbox.checked = showAsDots;
+                    // Apply the saved preference to the map
+                    if (showAsDots) {
+                        // Wait a bit for map to load
+                        setTimeout(() => {
+                            toggleMarkerStyle();
+                        }, 1000);
                     }
-                } catch (e) {
-                    console.log('Error loading saved years:', e);
                 }
-            }
-            
-            if (savedMonths) {
-                try {
-                    const months = JSON.parse(savedMonths);
-                    if (months && months.length > 0) {
-                        selectedMonths = new Set(months);
+                
+                const routeCheckbox = document.getElementById('showRouteCheckbox');
+                if (routeCheckbox) {
+                    routeCheckbox.checked = showRoute;
+                    
+                    // Set route order radio button
+                    const routeOrderRadio = document.querySelector(`input[name="routeOrder"][value="${routeOrder}"]`);
+                    if (routeOrderRadio) {
+                        routeOrderRadio.checked = true;
                     }
-                } catch (e) {
-                    console.log('Error loading saved months:', e);
+                    
+                    // Show/hide route options based on checkbox state
+                    const routeOptions = document.getElementById('routeOptions');
+                    if (routeOptions) {
+                        routeOptions.style.display = showRoute ? 'block' : 'none';
+                    }
+                    
+                    if (showRoute) {
+                        setTimeout(() => {
+                            toggleRoute();
+                        }, 1000);
+                    }
                 }
+                
+                // Load filter selections
+                if (prefs.filters?.selectedYears && prefs.filters.selectedYears.length > 0) {
+                    selectedYears = new Set(prefs.filters.selectedYears);
+                }
+                
+                if (prefs.filters?.selectedMonths && prefs.filters.selectedMonths.length > 0) {
+                    selectedMonths = new Set(prefs.filters.selectedMonths);
+                }
+            } catch (error) {
+                console.error('Error loading preferences:', error);
             }
         }
         
@@ -2205,6 +2498,34 @@ if __name__ == '__main__':
         }
         
         // Cache management functions
+        function exportData() {
+            fetch('/export_data')
+                .then(response => {
+                    if (!response.ok) {
+                        return response.json().then(data => {
+                            throw new Error(data.error || 'Export failed');
+                        });
+                    }
+                    return response.blob();
+                })
+                .then(blob => {
+                    // Create download link
+                    const url = window.URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    const timestamp = new Date().toISOString().replace(/:/g, '-').split('.')[0];
+                    a.download = `travel_data_${timestamp}.json`;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    window.URL.revokeObjectURL(url);
+                })
+                .catch(error => {
+                    console.error('Export error:', error);
+                    alert('Error exporting data: ' + error.message);
+                });
+        }
+        
         function confirmClearCache() {
             const dialog = document.getElementById('confirmDialog');
             if (dialog) {
@@ -2234,7 +2555,8 @@ if __name__ == '__main__':
                 const result = await response.json();
                 
                 if (result.success) {
-                    alert('✓ Cache cleared successfully!\n\nThe photo cache has been deleted. Next extraction will re-scan all photos.');
+                    const filesDeleted = result.files ? result.files.join(', ') : 'cache files';
+                    alert(`✓ Cache cleared successfully!\n\nDeleted: ${filesDeleted}\n\nNext extraction will re-scan all photos and videos from scratch.`);
                     closeConfirmDialog();
                 } else {
                     alert('Error: ' + (result.error || 'Failed to clear cache'));
@@ -2290,9 +2612,17 @@ if __name__ == '__main__':
         }
         
         function loadLocations() {
+            console.log('Loading locations...');
             fetch('/locations')
-                .then(response => response.json())
+                .then(response => {
+                    console.log('Response status:', response.status);
+                    if (!response.ok) {
+                        throw new Error(`HTTP error! status: ${response.status}`);
+                    }
+                    return response.json();
+                })
                 .then(data => {
+                    console.log('Data loaded:', data);
                     allLocations = data.locations;
                     availableMonths = sortMonths(data.months.slice());
                     
@@ -2304,25 +2634,24 @@ if __name__ == '__main__':
                     });
                     availableYears = Array.from(years).sort((a, b) => b - a);
                     
-                    // Check if we have saved filters, otherwise select all by default
-                    const savedYears = localStorage.getItem('selectedYears');
-                    const savedMonths = localStorage.getItem('selectedMonths');
-                    
-                    if (!savedYears) {
+                    // If no filters are selected yet, select all by default
+                    if (selectedYears.size === 0) {
                         selectedYears = new Set(availableYears);
                     }
-                    if (!savedMonths) {
+                    if (selectedMonths.size === 0) {
                         selectedMonths = new Set(['January', 'February', 'March', 'April', 'May', 'June',
                                                   'July', 'August', 'September', 'October', 'November', 'December']);
                     }
                     
+                    console.log('Rendering filters...');
                     renderYearFilters();
                     renderMonthFilters();
+                    console.log('Applying filter...');
                     applyFilter();
                 })
                 .catch(error => {
                     console.error('Error loading locations:', error);
-                    document.getElementById('loading').innerHTML = '<p>Error loading locations</p>';
+                    document.getElementById('loading').innerHTML = '<p>Error loading locations: ' + error.message + '</p>';
                 });
         }
         
@@ -3435,6 +3764,69 @@ if __name__ == '__main__':
             font-size: 0.85em;
             margin-top: 5px;
         }
+        
+        .data-management {
+            margin-top: 30px;
+            padding-top: 30px;
+            border-top: 2px solid #e0e0e0;
+        }
+        
+        .data-management h2 {
+            font-size: 1.2em;
+            color: #333;
+            margin-bottom: 15px;
+        }
+        
+        .data-actions {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        
+        .btn-import, .btn-export {
+            flex: 1;
+            min-width: 150px;
+            padding: 12px 20px;
+            border-radius: 8px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+            border: none;
+        }
+        
+        .btn-export {
+            background: #4caf50;
+            color: white;
+        }
+        
+        .btn-export:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(76, 175, 80, 0.4);
+        }
+        
+        .btn-import {
+            background: #2196f3;
+            color: white;
+        }
+        
+        .btn-import:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(33, 150, 243, 0.4);
+        }
+        
+        #fileInput {
+            display: none;
+        }
+        
+        .data-info {
+            margin-top: 10px;
+            padding: 10px;
+            background: #f5f5f5;
+            border-radius: 6px;
+            font-size: 0.9em;
+            color: #666;
+        }
     </style>
 </head>
 <body>
@@ -3444,7 +3836,7 @@ if __name__ == '__main__':
         
         <div class="checkbox-group">
             <input type="checkbox" id="useExistingCsv" onchange="togglePathInput()">
-            <label for="useExistingCsv">Use existing CSV (skip extraction)</label>
+            <label for="useExistingCsv">Use existing cache (skip extraction)</label>
         </div>
         
         <div class="form-group" id="pathGroup">
@@ -3467,9 +3859,23 @@ if __name__ == '__main__':
             <button class="btn btn-secondary" onclick="window.open('/map', '_blank')">
                 🗺️ View Map
             </button>
-            <button class="btn btn-tertiary" onclick="window.open('/csv', '_blank')">
-                📥 Download CSV
-            </button>
+        </div>
+        
+        <!-- Data Import/Export Section -->
+        <div class="data-management">
+            <h2>📦 Data Management</h2>
+            <div class="data-actions">
+                <button class="btn-export" onclick="exportData()">
+                    💾 Export All Data
+                </button>
+                <button class="btn-import" onclick="document.getElementById('fileInput').click()">
+                    📥 Import Data
+                </button>
+            </div>
+            <input type="file" id="fileInput" accept=".json" onchange="importData(event)">
+            <div class="data-info">
+                <strong>💡 Tip:</strong> Export your data to backup all locations and cache. Import to restore or share data across devices.
+            </div>
         </div>
     </div>
     
@@ -3615,9 +4021,6 @@ if __name__ == '__main__':
                         <button class="btn btn-secondary" onclick="window.location.href='/map'">
                             🗺️ View Map
                         </button>
-                        <button class="btn btn-tertiary" onclick="window.open('/csv', '_blank')">
-                            📥 Download CSV
-                        </button>
                     `;
                     actionsDiv.classList.add('show');
                 })
@@ -3632,6 +4035,76 @@ if __name__ == '__main__':
             statusDiv.className = 'status ' + type;
             statusDiv.innerHTML = message;
             statusDiv.style.display = 'block';
+        }
+        
+        function exportData() {
+            showStatus('info', '<span class="spinner"></span>Exporting data...');
+            
+            fetch('/export_data')
+                .then(response => {
+                    if (!response.ok) {
+                        return response.json().then(data => {
+                            throw new Error(data.error || 'Export failed');
+                        });
+                    }
+                    return response.blob();
+                })
+                .then(blob => {
+                    // Create download link
+                    const url = window.URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    const timestamp = new Date().toISOString().replace(/:/g, '-').split('.')[0];
+                    a.download = `travel_data_${timestamp}.json`;
+                    document.body.appendChild(a);
+                    a.click();
+                    window.URL.revokeObjectURL(url);
+                    document.body.removeChild(a);
+                    
+                    showStatus('success', '✓ Data exported successfully! Check your downloads folder.');
+                    setTimeout(() => {
+                        document.getElementById('status').style.display = 'none';
+                    }, 3000);
+                })
+                .catch(error => {
+                    showStatus('error', 'Export failed: ' + error.message);
+                });
+        }
+        
+        function importData(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            
+            showStatus('info', '<span class="spinner"></span>Importing data...');
+            
+            const formData = new FormData();
+            formData.append('file', file);
+            
+            fetch('/import_data', {
+                method: 'POST',
+                body: formData
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    const stats = data.stats || {};
+                    const message = `✓ ${data.message}<br><small>Cached files: ${stats.cached_files || 0} | Locations: ${stats.locations || 0}</small>`;
+                    showStatus('success', message);
+                    
+                    // Reset file input
+                    event.target.value = '';
+                    
+                    // Show actions
+                    document.getElementById('actions').classList.add('show');
+                } else {
+                    showStatus('error', 'Import failed: ' + (data.error || 'Unknown error'));
+                    event.target.value = '';
+                }
+            })
+            .catch(error => {
+                showStatus('error', 'Import failed: ' + error.message);
+                event.target.value = '';
+            });
         }
     </script>
 </body>

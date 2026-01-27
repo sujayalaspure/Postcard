@@ -248,6 +248,69 @@
             font-size: 0.85em;
             margin-top: 5px;
         }
+        
+        .data-management {
+            margin-top: 30px;
+            padding-top: 30px;
+            border-top: 2px solid #e0e0e0;
+        }
+        
+        .data-management h2 {
+            font-size: 1.2em;
+            color: #333;
+            margin-bottom: 15px;
+        }
+        
+        .data-actions {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        
+        .btn-import, .btn-export {
+            flex: 1;
+            min-width: 150px;
+            padding: 12px 20px;
+            border-radius: 8px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+            border: none;
+        }
+        
+        .btn-export {
+            background: #4caf50;
+            color: white;
+        }
+        
+        .btn-export:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(76, 175, 80, 0.4);
+        }
+        
+        .btn-import {
+            background: #2196f3;
+            color: white;
+        }
+        
+        .btn-import:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(33, 150, 243, 0.4);
+        }
+        
+        #fileInput {
+            display: none;
+        }
+        
+        .data-info {
+            margin-top: 10px;
+            padding: 10px;
+            background: #f5f5f5;
+            border-radius: 6px;
+            font-size: 0.9em;
+            color: #666;
+        }
     </style>
 </head>
 <body>
@@ -257,7 +320,7 @@
         
         <div class="checkbox-group">
             <input type="checkbox" id="useExistingCsv" onchange="togglePathInput()">
-            <label for="useExistingCsv">Use existing CSV (skip extraction)</label>
+            <label for="useExistingCsv">Use existing cache (skip extraction)</label>
         </div>
         
         <div class="form-group" id="pathGroup">
@@ -280,9 +343,23 @@
             <button class="btn btn-secondary" onclick="window.open('/map', '_blank')">
                 🗺️ View Map
             </button>
-            <button class="btn btn-tertiary" onclick="window.open('/csv', '_blank')">
-                📥 Download CSV
-            </button>
+        </div>
+        
+        <!-- Data Import/Export Section -->
+        <div class="data-management">
+            <h2>📦 Data Management</h2>
+            <div class="data-actions">
+                <button class="btn-export" onclick="exportData()">
+                    💾 Export All Data
+                </button>
+                <button class="btn-import" onclick="document.getElementById('fileInput').click()">
+                    📥 Import Data
+                </button>
+            </div>
+            <input type="file" id="fileInput" accept=".json" onchange="importData(event)">
+            <div class="data-info">
+                <strong>💡 Tip:</strong> Export your data to backup all locations and cache. Import to restore or share data across devices.
+            </div>
         </div>
     </div>
     
@@ -428,9 +505,6 @@
                         <button class="btn btn-secondary" onclick="window.location.href='/map'">
                             🗺️ View Map
                         </button>
-                        <button class="btn btn-tertiary" onclick="window.open('/csv', '_blank')">
-                            📥 Download CSV
-                        </button>
                     `;
                     actionsDiv.classList.add('show');
                 })
@@ -445,6 +519,76 @@
             statusDiv.className = 'status ' + type;
             statusDiv.innerHTML = message;
             statusDiv.style.display = 'block';
+        }
+        
+        function exportData() {
+            showStatus('info', '<span class="spinner"></span>Exporting data...');
+            
+            fetch('/export_data')
+                .then(response => {
+                    if (!response.ok) {
+                        return response.json().then(data => {
+                            throw new Error(data.error || 'Export failed');
+                        });
+                    }
+                    return response.blob();
+                })
+                .then(blob => {
+                    // Create download link
+                    const url = window.URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    const timestamp = new Date().toISOString().replace(/:/g, '-').split('.')[0];
+                    a.download = `travel_data_${timestamp}.json`;
+                    document.body.appendChild(a);
+                    a.click();
+                    window.URL.revokeObjectURL(url);
+                    document.body.removeChild(a);
+                    
+                    showStatus('success', '✓ Data exported successfully! Check your downloads folder.');
+                    setTimeout(() => {
+                        document.getElementById('status').style.display = 'none';
+                    }, 3000);
+                })
+                .catch(error => {
+                    showStatus('error', 'Export failed: ' + error.message);
+                });
+        }
+        
+        function importData(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            
+            showStatus('info', '<span class="spinner"></span>Importing data...');
+            
+            const formData = new FormData();
+            formData.append('file', file);
+            
+            fetch('/import_data', {
+                method: 'POST',
+                body: formData
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    const stats = data.stats || {};
+                    const message = `✓ ${data.message}<br><small>Cached files: ${stats.cached_files || 0} | Locations: ${stats.locations || 0}</small>`;
+                    showStatus('success', message);
+                    
+                    // Reset file input
+                    event.target.value = '';
+                    
+                    // Show actions
+                    document.getElementById('actions').classList.add('show');
+                } else {
+                    showStatus('error', 'Import failed: ' + (data.error || 'Unknown error'));
+                    event.target.value = '';
+                }
+            })
+            .catch(error => {
+                showStatus('error', 'Import failed: ' + error.message);
+                event.target.value = '';
+            });
         }
     </script>
 </body>

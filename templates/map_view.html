@@ -795,8 +795,11 @@
             <!-- Cache Management Section -->
             <div class="filter-group" style="margin-top: 20px; padding-top: 20px; border-top: 2px solid #e0e0e0;">
                 <div class="filter-group-title">🗑️ Cache Management</div>
-                <button class="btn-small" style="width: 100%; margin-top: 10px; background-color: #f44336; color: white; border: none;" onclick="confirmClearCache()">Clear Photo Cache</button>
-                <p style="font-size: 11px; color: #666; margin-top: 8px; line-height: 1.4;">This will remove all cached photo metadata. Next extraction will re-scan all photos.</p>
+                <div style="display: flex; gap: 10px; align-items: center; margin-top: 10px;">
+                    <button class="btn-small" style="flex: 1; background-color: #f44336; color: white; border: none;" onclick="confirmClearCache()">Clear All Cache & Data</button>
+                    <button class="btn-small" style="width: 40px; height: 40px; padding: 0; background-color: white; color: #667eea; border: 2px solid #667eea; font-size: 18px;" onclick="exportData()" title="Export Data">💾</button>
+                </div>
+                <p style="font-size: 11px; color: #666; margin-top: 8px; line-height: 1.4;">This will remove all data. Export first to create a backup.</p>
             </div>
         </div>
     </div>
@@ -804,11 +807,11 @@
     <!-- Confirmation Dialog -->
     <div id="confirmDialog" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); z-index: 10000; align-items: center; justify-content: center;">
         <div style="background: white; padding: 30px; border-radius: 8px; max-width: 400px; margin: 20px; box-shadow: 0 4px 20px rgba(0,0,0,0.3);">
-            <h3 style="margin: 0 0 15px 0; color: #333;">⚠️ Clear Cache?</h3>
-            <p style="margin: 0 0 20px 0; color: #666; line-height: 1.5;">Are you sure you want to clear the photo cache? This action cannot be undone. The next extraction will need to re-scan all photos.</p>
+            <h3 style="margin: 0 0 15px 0; color: #333;">⚠️ Clear All Data?</h3>
+            <p style="margin: 0 0 20px 0; color: #666; line-height: 1.5;">This will delete:<br>• All travel data (travel_data.json)<br>• Legacy cache files<br>• Generated maps<br><br>This action cannot be undone. You can export your data before clearing to create a backup.</p>
             <div style="display: flex; gap: 10px; justify-content: flex-end;">
                 <button class="btn-small" style="background-color: #ccc; color: #333;" onclick="closeConfirmDialog()">Cancel</button>
-                <button class="btn-small" style="background-color: #f44336; color: white;" onclick="clearCache()">Yes, Clear Cache</button>
+                <button class="btn-small" style="background-color: #f44336; color: white;" onclick="clearCache()">Yes, Clear All</button>
             </div>
         </div>
     </div>
@@ -895,91 +898,95 @@
         let locationPhotos = {};  // Store photos for each location
         
         // Load locations on page load
-        window.addEventListener('load', () => {
-            loadLocations();
-            loadConfig();
+        window.addEventListener('load', async () => {
+            await loadConfig();  // Load config first
+            loadLocations();     // Then load locations
         });
         
-        // Save config to localStorage
-        function saveConfig() {
+        // Save config to server
+        async function saveConfig() {
             const dotCheckbox = document.getElementById('dotStyleCheckbox');
             const routeCheckbox = document.getElementById('showRouteCheckbox');
             const routeOrder = document.querySelector('input[name="routeOrder"]:checked')?.value || 'chronological';
             
-            localStorage.setItem('showMarkersAsDots', dotCheckbox.checked);
-            localStorage.setItem('showRoute', routeCheckbox.checked);
-            localStorage.setItem('routeOrder', routeOrder);
+            const preferences = {
+                map_config: {
+                    showMarkersAsDots: dotCheckbox.checked,
+                    showRoute: routeCheckbox.checked,
+                    routeOrder: routeOrder
+                },
+                filters: {
+                    selectedYears: Array.from(selectedYears),
+                    selectedMonths: Array.from(selectedMonths)
+                }
+            };
             
-            // Save filter selections
-            localStorage.setItem('selectedYears', JSON.stringify(Array.from(selectedYears)));
-            localStorage.setItem('selectedMonths', JSON.stringify(Array.from(selectedMonths)));
+            try {
+                await fetch('/save_preferences', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(preferences)
+                });
+            } catch (error) {
+                console.error('Error saving preferences:', error);
+            }
         }
         
-        // Load config from localStorage
-        function loadConfig() {
-            const showAsDots = localStorage.getItem('showMarkersAsDots') === 'true';
-            const showRoute = localStorage.getItem('showRoute') === 'true';
-            const routeOrder = localStorage.getItem('routeOrder') || 'chronological';
-            
-            const dotCheckbox = document.getElementById('dotStyleCheckbox');
-            if (dotCheckbox) {
-                dotCheckbox.checked = showAsDots;
-                // Apply the saved preference to the map
-                if (showAsDots) {
-                    // Wait a bit for map to load
-                    setTimeout(() => {
-                        toggleMarkerStyle();
-                    }, 1000);
-                }
-            }
-            
-            const routeCheckbox = document.getElementById('showRouteCheckbox');
-            if (routeCheckbox) {
-                routeCheckbox.checked = showRoute;
+        // Load config from server
+        async function loadConfig() {
+            try {
+                const response = await fetch('/get_preferences');
+                const prefs = await response.json();
                 
-                // Set route order radio button
-                const routeOrderRadio = document.querySelector(`input[name="routeOrder"][value="${routeOrder}"]`);
-                if (routeOrderRadio) {
-                    routeOrderRadio.checked = true;
-                }
+                const showAsDots = prefs.map_config?.showMarkersAsDots || false;
+                const showRoute = prefs.map_config?.showRoute || false;
+                const routeOrder = prefs.map_config?.routeOrder || 'chronological';
                 
-                // Show/hide route options based on checkbox state
-                const routeOptions = document.getElementById('routeOptions');
-                if (routeOptions) {
-                    routeOptions.style.display = showRoute ? 'block' : 'none';
-                }
-                
-                if (showRoute) {
-                    setTimeout(() => {
-                        toggleRoute();
-                    }, 1000);
-                }
-            }
-            
-            // Load filter selections
-            const savedYears = localStorage.getItem('selectedYears');
-            const savedMonths = localStorage.getItem('selectedMonths');
-            
-            if (savedYears) {
-                try {
-                    const years = JSON.parse(savedYears);
-                    if (years && years.length > 0) {
-                        selectedYears = new Set(years);
+                const dotCheckbox = document.getElementById('dotStyleCheckbox');
+                if (dotCheckbox) {
+                    dotCheckbox.checked = showAsDots;
+                    // Apply the saved preference to the map
+                    if (showAsDots) {
+                        // Wait a bit for map to load
+                        setTimeout(() => {
+                            toggleMarkerStyle();
+                        }, 1000);
                     }
-                } catch (e) {
-                    console.log('Error loading saved years:', e);
                 }
-            }
-            
-            if (savedMonths) {
-                try {
-                    const months = JSON.parse(savedMonths);
-                    if (months && months.length > 0) {
-                        selectedMonths = new Set(months);
+                
+                const routeCheckbox = document.getElementById('showRouteCheckbox');
+                if (routeCheckbox) {
+                    routeCheckbox.checked = showRoute;
+                    
+                    // Set route order radio button
+                    const routeOrderRadio = document.querySelector(`input[name="routeOrder"][value="${routeOrder}"]`);
+                    if (routeOrderRadio) {
+                        routeOrderRadio.checked = true;
                     }
-                } catch (e) {
-                    console.log('Error loading saved months:', e);
+                    
+                    // Show/hide route options based on checkbox state
+                    const routeOptions = document.getElementById('routeOptions');
+                    if (routeOptions) {
+                        routeOptions.style.display = showRoute ? 'block' : 'none';
+                    }
+                    
+                    if (showRoute) {
+                        setTimeout(() => {
+                            toggleRoute();
+                        }, 1000);
+                    }
                 }
+                
+                // Load filter selections
+                if (prefs.filters?.selectedYears && prefs.filters.selectedYears.length > 0) {
+                    selectedYears = new Set(prefs.filters.selectedYears);
+                }
+                
+                if (prefs.filters?.selectedMonths && prefs.filters.selectedMonths.length > 0) {
+                    selectedMonths = new Set(prefs.filters.selectedMonths);
+                }
+            } catch (error) {
+                console.error('Error loading preferences:', error);
             }
         }
         
@@ -1379,6 +1386,34 @@
         }
         
         // Cache management functions
+        function exportData() {
+            fetch('/export_data')
+                .then(response => {
+                    if (!response.ok) {
+                        return response.json().then(data => {
+                            throw new Error(data.error || 'Export failed');
+                        });
+                    }
+                    return response.blob();
+                })
+                .then(blob => {
+                    // Create download link
+                    const url = window.URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    const timestamp = new Date().toISOString().replace(/:/g, '-').split('.')[0];
+                    a.download = `travel_data_${timestamp}.json`;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    window.URL.revokeObjectURL(url);
+                })
+                .catch(error => {
+                    console.error('Export error:', error);
+                    alert('Error exporting data: ' + error.message);
+                });
+        }
+        
         function confirmClearCache() {
             const dialog = document.getElementById('confirmDialog');
             if (dialog) {
@@ -1408,7 +1443,8 @@
                 const result = await response.json();
                 
                 if (result.success) {
-                    alert('✓ Cache cleared successfully!\n\nThe photo cache has been deleted. Next extraction will re-scan all photos.');
+                    const filesDeleted = result.files ? result.files.join(', ') : 'cache files';
+                    alert(`✓ Cache cleared successfully!\n\nDeleted: ${filesDeleted}\n\nNext extraction will re-scan all photos and videos from scratch.`);
                     closeConfirmDialog();
                 } else {
                     alert('Error: ' + (result.error || 'Failed to clear cache'));
@@ -1464,9 +1500,17 @@
         }
         
         function loadLocations() {
+            console.log('Loading locations...');
             fetch('/locations')
-                .then(response => response.json())
+                .then(response => {
+                    console.log('Response status:', response.status);
+                    if (!response.ok) {
+                        throw new Error(`HTTP error! status: ${response.status}`);
+                    }
+                    return response.json();
+                })
                 .then(data => {
+                    console.log('Data loaded:', data);
                     allLocations = data.locations;
                     availableMonths = sortMonths(data.months.slice());
                     
@@ -1478,25 +1522,24 @@
                     });
                     availableYears = Array.from(years).sort((a, b) => b - a);
                     
-                    // Check if we have saved filters, otherwise select all by default
-                    const savedYears = localStorage.getItem('selectedYears');
-                    const savedMonths = localStorage.getItem('selectedMonths');
-                    
-                    if (!savedYears) {
+                    // If no filters are selected yet, select all by default
+                    if (selectedYears.size === 0) {
                         selectedYears = new Set(availableYears);
                     }
-                    if (!savedMonths) {
+                    if (selectedMonths.size === 0) {
                         selectedMonths = new Set(['January', 'February', 'March', 'April', 'May', 'June',
                                                   'July', 'August', 'September', 'October', 'November', 'December']);
                     }
                     
+                    console.log('Rendering filters...');
                     renderYearFilters();
                     renderMonthFilters();
+                    console.log('Applying filter...');
                     applyFilter();
                 })
                 .catch(error => {
                     console.error('Error loading locations:', error);
-                    document.getElementById('loading').innerHTML = '<p>Error loading locations</p>';
+                    document.getElementById('loading').innerHTML = '<p>Error loading locations: ' + error.message + '</p>';
                 });
         }
         
