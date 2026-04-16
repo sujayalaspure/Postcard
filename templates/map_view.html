@@ -679,19 +679,52 @@
             gap: 15px;
         }
         
-        .lightbox-title {
+        .lightbox-header {
             position: absolute;
             top: 20px;
             left: 50%;
             transform: translateX(-50%);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 10px;
+            z-index: 10001;
+            max-width: 90%;
+        }
+        
+        .lightbox-title {
             background: rgba(0,0,0,0.7);
             color: white;
             padding: 10px 20px;
             border-radius: 20px;
             font-size: 0.9em;
-            max-width: 80%;
+            max-width: 100%;
             text-align: center;
             word-break: break-all;
+        }
+        
+        .open-in-finder-btn {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 20px;
+            font-size: 0.85em;
+            cursor: pointer;
+            transition: all 0.3s;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+            white-space: nowrap;
+        }
+        
+        .open-in-finder-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+            background: linear-gradient(135deg, #764ba2 0%, #667eea 100%);
+        }
+        
+        .open-in-finder-btn:active {
+            transform: translateY(0);
+            box-shadow: 0 2px 6px rgba(0,0,0,0.3);
         }
         
         /* Responsive styles */
@@ -870,7 +903,12 @@
     <!-- Lightbox for fullscreen photo view -->
     <div id="lightbox" class="lightbox">
         <button class="lightbox-close" onclick="closeLightbox()">×</button>
-        <div class="lightbox-title" id="lightboxTitle">Image Name</div>
+        <div class="lightbox-header">
+            <div class="lightbox-title" id="lightboxTitle">Image Name</div>
+            <button class="open-in-finder-btn" onclick="openInFinder()" title="Open in Finder">
+                📁 Open in Finder
+            </button>
+        </div>
         <div class="lightbox-container">
             <div class="lightbox-content" id="lightboxContent">
                 <img id="lightboxImg" src="" alt="" style="display: none;">
@@ -896,6 +934,7 @@
         let selectedYears = new Set();
         let selectedMonths = new Set();
         let locationPhotos = {};  // Store photos for each location
+        let currentPhotoPath = null;  // Store current photo path for opening in Finder
         
         // Load locations on page load
         window.addEventListener('load', async () => {
@@ -2003,6 +2042,9 @@
             // Load metadata
             loadPhotoMetadata(photo.path);
             
+            // Store current photo path for opening in Finder
+            currentPhotoPath = photo.path;
+            
             document.getElementById('lightbox').classList.add('show');
             
             // Update navigation button states
@@ -2183,8 +2225,52 @@
             // Load metadata for the new photo
             loadPhotoMetadata(photo.path);
             
+            // Store current photo path for opening in Finder
+            currentPhotoPath = photo.path;
+            
             // Update button states
             updateLightboxButtons();
+        }
+        
+        function openInFinder() {
+            if (!currentPhotoPath) {
+                console.error('No photo path available');
+                return;
+            }
+            
+            console.log('Opening in Finder:', currentPhotoPath);
+            
+            fetch('/open_in_finder', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    file_path: currentPhotoPath
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    console.log('File revealed in Finder');
+                    // Show a brief success message
+                    const btn = document.querySelector('.open-in-finder-btn');
+                    const originalText = btn.textContent;
+                    btn.textContent = '✓ Opened!';
+                    btn.style.background = 'linear-gradient(135deg, #28a745 0%, #20c997 100%)';
+                    setTimeout(() => {
+                        btn.textContent = originalText;
+                        btn.style.background = '';
+                    }, 2000);
+                } else {
+                    console.error('Failed to open in Finder:', data.error);
+                    alert('Failed to open file: ' + data.error);
+                }
+            })
+            .catch(error => {
+                console.error('Error opening in Finder:', error);
+                alert('Error: ' + error.message);
+            });
         }
         
         // Keyboard navigation for lightbox and filter panel

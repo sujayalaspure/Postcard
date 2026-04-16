@@ -22,7 +22,18 @@ import threading
 from pathlib import Path
 import json
 
-app = Flask(__name__)
+# Determine the base directory for templates
+if getattr(sys, 'frozen', False):
+    # Running in a py2app bundle
+    BASE_DIR = Path(os.getcwd())
+else:
+    # Running normally
+    BASE_DIR = Path(__file__).parent
+
+# Initialize Flask with explicit template and static paths
+app = Flask(__name__,
+            template_folder=str(BASE_DIR / 'templates'),
+            static_folder=str(BASE_DIR / 'static') if (BASE_DIR / 'static').exists() else None)
 
 # Global variable to track processing status
 processing_status = {
@@ -398,11 +409,75 @@ def get_photo_metadata(photo_path):
         print(f"[METADATA] Metadata extracted: {metadata is not None}")
         
         if metadata:
+            # Add file size to metadata
+            file_size = file_path.stat().st_size
+            # Format file size in human-readable format
+            if file_size < 1024:
+                size_str = f"{file_size} B"
+            elif file_size < 1024 * 1024:
+                size_str = f"{file_size / 1024:.2f} KB"
+            elif file_size < 1024 * 1024 * 1024:
+                size_str = f"{file_size / (1024 * 1024):.2f} MB"
+            else:
+                size_str = f"{file_size / (1024 * 1024 * 1024):.2f} GB"
+            
+            # Add file info to metadata
+            if 'other' not in metadata:
+                metadata['other'] = {}
+            metadata['other']['File Size'] = size_str
+            metadata['other']['File Path'] = decoded_path
+            
             return jsonify({'success': True, 'metadata': metadata})
         else:
             return jsonify({'success': False, 'error': 'No metadata found in image'})
     except Exception as e:
         print(f"[METADATA] Error: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        return jsonify({'success': False, 'error': str(e)})
+
+
+@app.route('/open_in_finder', methods=['POST'])
+def open_in_finder():
+    """Open a file in Finder (macOS) or file explorer."""
+    try:
+        import urllib.parse
+        import subprocess
+        import sys
+        from pathlib import Path
+        
+        data = request.json
+        file_path = data.get('file_path')
+        
+        if not file_path:
+            return jsonify({'success': False, 'error': 'No file path provided'})
+        
+        # Ensure path is absolute
+        if not file_path.startswith('/'):
+            file_path = '/' + file_path
+        
+        file_path_obj = Path(file_path)
+        
+        if not file_path_obj.exists():
+            return jsonify({'success': False, 'error': f'File not found: {file_path}'})
+        
+        print(f"[FINDER] Opening: {file_path}")
+        
+        # Open in Finder/Explorer based on OS
+        if sys.platform == 'darwin':  # macOS
+            subprocess.run(['open', '-R', file_path], check=True)
+        elif sys.platform == 'win32':  # Windows
+            subprocess.run(['explorer', '/select,', file_path], check=True)
+        else:  # Linux
+            # Open the parent directory
+            subprocess.run(['xdg-open', str(file_path_obj.parent)], check=True)
+        
+        return jsonify({'success': True, 'message': 'File revealed in file manager'})
+        
+    except subprocess.CalledProcessError as e:
+        return jsonify({'success': False, 'error': f'Failed to open file manager: {str(e)}'})
+    except Exception as e:
+        print(f"[FINDER] Error: {str(e)}")
         import traceback
         traceback.print_exc()
         return jsonify({'success': False, 'error': str(e)})
@@ -1791,19 +1866,52 @@ if __name__ == '__main__':
             gap: 15px;
         }
         
-        .lightbox-title {
+        .lightbox-header {
             position: absolute;
             top: 20px;
             left: 50%;
             transform: translateX(-50%);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 10px;
+            z-index: 10001;
+            max-width: 90%;
+        }
+        
+        .lightbox-title {
             background: rgba(0,0,0,0.7);
             color: white;
             padding: 10px 20px;
             border-radius: 20px;
             font-size: 0.9em;
-            max-width: 80%;
+            max-width: 100%;
             text-align: center;
             word-break: break-all;
+        }
+        
+        .open-in-finder-btn {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 20px;
+            font-size: 0.85em;
+            cursor: pointer;
+            transition: all 0.3s;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+            white-space: nowrap;
+        }
+        
+        .open-in-finder-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+            background: linear-gradient(135deg, #764ba2 0%, #667eea 100%);
+        }
+        
+        .open-in-finder-btn:active {
+            transform: translateY(0);
+            box-shadow: 0 2px 6px rgba(0,0,0,0.3);
         }
         
         /* Responsive styles */
@@ -1982,7 +2090,12 @@ if __name__ == '__main__':
     <!-- Lightbox for fullscreen photo view -->
     <div id="lightbox" class="lightbox">
         <button class="lightbox-close" onclick="closeLightbox()">×</button>
-        <div class="lightbox-title" id="lightboxTitle">Image Name</div>
+        <div class="lightbox-header">
+            <div class="lightbox-title" id="lightboxTitle">Image Name</div>
+            <button class="open-in-finder-btn" onclick="openInFinder()" title="Open in Finder">
+                📁 Open in Finder
+            </button>
+        </div>
         <div class="lightbox-container">
             <div class="lightbox-content" id="lightboxContent">
                 <img id="lightboxImg" src="" alt="" style="display: none;">
@@ -2008,6 +2121,7 @@ if __name__ == '__main__':
         let selectedYears = new Set();
         let selectedMonths = new Set();
         let locationPhotos = {};  // Store photos for each location
+        let currentPhotoPath = null;  // Store current photo path for opening in Finder
         
         // Load locations on page load
         window.addEventListener('load', async () => {
@@ -3115,6 +3229,9 @@ if __name__ == '__main__':
             // Load metadata
             loadPhotoMetadata(photo.path);
             
+            // Store current photo path for opening in Finder
+            currentPhotoPath = photo.path;
+            
             document.getElementById('lightbox').classList.add('show');
             
             // Update navigation button states
@@ -3295,8 +3412,52 @@ if __name__ == '__main__':
             // Load metadata for the new photo
             loadPhotoMetadata(photo.path);
             
+            // Store current photo path for opening in Finder
+            currentPhotoPath = photo.path;
+            
             // Update button states
             updateLightboxButtons();
+        }
+        
+        function openInFinder() {
+            if (!currentPhotoPath) {
+                console.error('No photo path available');
+                return;
+            }
+            
+            console.log('Opening in Finder:', currentPhotoPath);
+            
+            fetch('/open_in_finder', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    file_path: currentPhotoPath
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    console.log('File revealed in Finder');
+                    // Show a brief success message
+                    const btn = document.querySelector('.open-in-finder-btn');
+                    const originalText = btn.textContent;
+                    btn.textContent = '✓ Opened!';
+                    btn.style.background = 'linear-gradient(135deg, #28a745 0%, #20c997 100%)';
+                    setTimeout(() => {
+                        btn.textContent = originalText;
+                        btn.style.background = '';
+                    }, 2000);
+                } else {
+                    console.error('Failed to open in Finder:', data.error);
+                    alert('Failed to open file: ' + data.error);
+                }
+            })
+            .catch(error => {
+                console.error('Error opening in Finder:', error);
+                alert('Error: ' + error.message);
+            });
         }
         
         // Keyboard navigation for lightbox and filter panel

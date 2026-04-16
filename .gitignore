@@ -18,6 +18,11 @@ travel_locations.csv
 travel_map.html
 filtered_map.html
 
+# py2app build
+build/
+dist/
+*.app
+
 # IDE
 .vscode/
 .idea/

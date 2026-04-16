@@ -2,9 +2,9 @@
   "version": "1.0",
   "metadata": {
     "created": null,
-    "last_updated": "2026-01-27 21:32:36",
+    "last_updated": "2026-04-16 10:16:26",
     "total_files": 1064,
-    "total_locations": 43
+    "total_locations": 114
   },
   "cache": {
     "505f6d5d14fb1df13b2c63c8926377ff": {
@@ -18441,21 +18441,1431 @@
         "/Volumes/Elements/trips/2025/Puri/iphone/IMG_1470.HEIC",
         "/Volumes/Elements/trips/2025/Puri/iphone/IMG_1469.HEIC"
       ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_0",
+      "latitude": 24.536575000000003,
+      "longitude": 81.29568611111111,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_1_13_03_amt_rewa/iphone/IMG_4573.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_1",
+      "latitude": 23.39841111111111,
+      "longitude": 80.06597222222221,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_1_13_03_amt_rewa/iphone/IMG_4570.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_2",
+      "latitude": 23.223530555555556,
+      "longitude": 79.88966388888889,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_1_13_03_amt_rewa/iphone/IMG_4569.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_3",
+      "latitude": 21.91440833333333,
+      "longitude": 79.52343888888889,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_1_13_03_amt_rewa/iphone/IMG_4568.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_4",
+      "latitude": 21.6619,
+      "longitude": 79.41258968253968,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_1_13_03_amt_rewa/iphone/IMG_4566.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_1_13_03_amt_rewa/iphone/IMG_4565.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_1_13_03_amt_rewa/iphone/IMG_4564.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_1_13_03_amt_rewa/iphone/IMG_4563.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_1_13_03_amt_rewa/iphone/IMG_4562.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_1_13_03_amt_rewa/iphone/IMG_4561.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_1_13_03_amt_rewa/iphone/IMG_4560.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_5",
+      "latitude": 21.16327619047619,
+      "longitude": 78.92823571428572,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_1_13_03_amt_rewa/iphone/IMG_4559.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_1_13_03_amt_rewa/iphone/IMG_4558.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_1_13_03_amt_rewa/iphone/IMG_4557.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_1_13_03_amt_rewa/iphone/IMG_4556.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_1_13_03_amt_rewa/iphone/IMG_4555.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_1_13_03_amt_rewa/iphone/IMG_4554.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_1_13_03_amt_rewa/iphone/IMG_4553.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_6",
+      "latitude": 21.09002222222222,
+      "longitude": 78.1404888888889,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_1_13_03_amt_rewa/iphone/IMG_4549.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_7",
+      "latitude": 27.600227904040402,
+      "longitude": 93.83215517676767,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_14_26_03_ziro/iPhone/IMG_5484.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_14_26_03_ziro/iPhone/IMG_5476.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_14_26_03_ziro/iPhone/IMG_5475.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_14_26_03_ziro/iPhone/IMG_5474.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_14_26_03_ziro/iPhone/IMG_5473.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_14_26_03_ziro/iPhone/IMG_5471.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_14_26_03_ziro/iPhone/IMG_5470.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_13_25_03_tezpur_ziro/iphone/IMG_5468.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_13_25_03_tezpur_ziro/iphone/IMG_5464.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_13_25_03_tezpur_ziro/iphone/IMG_5465.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_13_25_03_tezpur_ziro/iphone/IMG_5462.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_13_25_03_tezpur_ziro/iphone/IMG_5461.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_13_25_03_tezpur_ziro/iphone/IMG_5459.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_13_25_03_tezpur_ziro/iphone/IMG_5458.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_13_25_03_tezpur_ziro/iphone/IMG_5457.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_13_25_03_tezpur_ziro/iphone/IMG_5456.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_13_25_03_tezpur_ziro/iphone/IMG_5455.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_13_25_03_tezpur_ziro/iphone/IMG_5454.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_13_25_03_tezpur_ziro/iphone/IMG_5453.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_13_25_03_tezpur_ziro/iphone/IMG_5448.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_13_25_03_tezpur_ziro/iphone/IMG_5447.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_13_25_03_tezpur_ziro/iphone/IMG_5445.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_8",
+      "latitude": 25.296897727272725,
+      "longitude": 83.00963926767677,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4644.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4643.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4642.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4641.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4621.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4620.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4619.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4618.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4617.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4601.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4600.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4594.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4588.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4587.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4586.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4585.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4584.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4583.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4582.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_3_15_03_Varanasi_muzaffarpur/iphone/IMG_4663.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_3_15_03_Varanasi_muzaffarpur/iphone/IMG_4662.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_3_15_03_Varanasi_muzaffarpur/iphone/IMG_4654.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_9",
+      "latitude": 25.13506064814815,
+      "longitude": 82.92895787037038,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4580.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4579.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4578.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4577.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4576.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4575.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_10",
+      "latitude": 24.560088888888888,
+      "longitude": 81.39816944444445,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_2_14_03_rewa_varanasi/iphone/IMG_4574.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_11",
+      "latitude": 27.59787425717853,
+      "longitude": 91.87131647721597,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5178.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5177.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5176.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5175.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5174.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_E5173.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5173.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_E5167.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5167.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_E5166.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5166.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5165.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5164.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5163.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5162.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5161.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5160.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5159.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5157.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5156.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5153.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5152.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5151.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5150.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5149.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5148.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5147.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5146.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5145.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5144.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5143.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5138.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5137.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5136.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5135.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5132.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5126.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5125.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5111.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5110.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5082.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5081.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5080.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5079.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5078.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5077.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5076.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5075.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5074.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5073.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5066.HEIC",
+        "/Volumes/Seagate_hdd/North_east/day_9_21_03_tawang/iphone/IMG_5064.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_5046.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_5044.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_5043.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_5042.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/Drone/DJI_20260322145110_0068_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/Drone/DJI_20260322145105_0067_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/Drone/DJI_20260322145055_0066_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/Drone/DJI_20260322145023_0065_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/Drone/DJI_20260322144942_0063_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/Drone/DJI_20260322144936_0062_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/Drone/DJI_20260322072443_0054_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/Drone/DJI_20260322072424_0053_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/Drone/DJI_20260322072415_0052_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/Drone/DJI_20260322072227_0050_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/Drone/DJI_20260322072213_0049_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5284.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5283.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5281.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5278.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5273.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5270.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5269.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5268.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5267.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5266.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5262.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5261.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5260.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5195.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5194.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5193.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5190.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5189.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5185.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5184.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5183.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5181.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_12",
+      "latitude": 26.132726666666667,
+      "longitude": 85.38857222222222,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_3_15_03_Varanasi_muzaffarpur/iphone/IMG_4679.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_3_15_03_Varanasi_muzaffarpur/iphone/IMG_4678.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_3_15_03_Varanasi_muzaffarpur/iphone/IMG_4677.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_3_15_03_Varanasi_muzaffarpur/iphone/IMG_4676.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_3_15_03_Varanasi_muzaffarpur/iphone/IMG_4675.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_13",
+      "latitude": 26.01863611111111,
+      "longitude": 85.09466759259259,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_3_15_03_Varanasi_muzaffarpur/iphone/IMG_E4671.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_3_15_03_Varanasi_muzaffarpur/iphone/IMG_4671.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_3_15_03_Varanasi_muzaffarpur/iphone/IMG_4670.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_14",
+      "latitude": 25.262505555555556,
+      "longitude": 83.20700000000001,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_3_15_03_Varanasi_muzaffarpur/iphone/IMG_4666.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_15",
+      "latitude": 25.690332694444447,
+      "longitude": 84.79180632222221,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_3_15_03_Varanasi_muzaffarpur/Drone/DJI_20260315141331_0009_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_3_15_03_Varanasi_muzaffarpur/Drone/DJI_20260315141339_0010_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_3_15_03_Varanasi_muzaffarpur/Drone/DJI_20260315141344_0011_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_3_15_03_Varanasi_muzaffarpur/Drone/DJI_20260315141353_0012_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_3_15_03_Varanasi_muzaffarpur/Drone/DJI_20260315141429_0013_D.DNG"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_16",
+      "latitude": 27.322146428571426,
+      "longitude": 93.81859563492063,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_13_25_03_tezpur_ziro/iphone/IMG_5444.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_13_25_03_tezpur_ziro/iphone/IMG_5443.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_13_25_03_tezpur_ziro/iphone/IMG_5441.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_13_25_03_tezpur_ziro/iphone/IMG_5440.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_13_25_03_tezpur_ziro/iphone/IMG_5439.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_13_25_03_tezpur_ziro/iphone/IMG_5438.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_13_25_03_tezpur_ziro/iphone/IMG_5437.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_17",
+      "latitude": 26.72974027777778,
+      "longitude": 92.97838472222222,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_13_25_03_tezpur_ziro/iphone/IMG_5436.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_13_25_03_tezpur_ziro/iphone/IMG_5435.HEIC"
+      ],
+      "location_name": "Na-Duar"
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_18",
+      "latitude": 26.713793055555556,
+      "longitude": 88.42375972222223,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_4_16_03_muzaffarpur_siliguri/iphone/IMG_4693.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_4_16_03_muzaffarpur_siliguri/iphone/IMG_4692.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_19",
+      "latitude": 27.650840126361658,
+      "longitude": 92.1047688496732,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/Drone/DJI_20260323101504_0076_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/Drone/DJI_20260323101457_0075_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/Drone/DJI_20260323101449_0074_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5357.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5356.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5355.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5341.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5342.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5340.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5339.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5337.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5338.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5336.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5335.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5334.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5333.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5330.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5329.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5328.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5327.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5326.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5325.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5324.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_E5323.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5323.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_E5322.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5322.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_E5321.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5321.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5318.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5315.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5314.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5313.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5312.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5311.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5310.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5309.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5308.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_E5305.JPG",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5305.JPG",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5302.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5301.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5300.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5299.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5298.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5297.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5296.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5295.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5294.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5293.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5292.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_20",
+      "latitude": 27.537409574074076,
+      "longitude": 92.05365354398147,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5361.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5360.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5359.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5358.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5291.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5290.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5288.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5385.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5381.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5380.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/Drone/DJI_20260320140125_0043_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/Drone/DJI_20260320140121_0042_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/Drone/DJI_20260320140115_0041_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/Drone/DJI_20260320140109_0040_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_5041.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_5034.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_5032.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_5031.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_5030.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_5029.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_5028.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_5027.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_5026.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_5024.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_5023.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_5022.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_5021.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_5020.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_5018.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_5017.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_5005.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_5004.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_5003.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_5002.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_5001.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4999.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4998.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4995.JPG",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4991.JPG",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4993.JPG",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4992.JPG",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4990.JPG",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4994.JPG",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4989.JPG",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4988.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4987.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4986.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4985.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_21",
+      "latitude": 27.78663796296296,
+      "longitude": 92.21097314814814,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5346.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5345.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_11_23_03_jang_mago/iphone/IMG_5344.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_22",
+      "latitude": 26.18303611111111,
+      "longitude": 91.7817517094017,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4749.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4747.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4746.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4745.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4744.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4743.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4742.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4741.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4758.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4755.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4754.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4753.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4752.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_23",
+      "latitude": 26.475953787878783,
+      "longitude": 90.71649823232325,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4740.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4739.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_E4737.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4737.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4736.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4735.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_E4733.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4733.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4731.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4732.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4730.HEIC"
+      ],
+      "location_name": "Bijni (Pt)"
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_24",
+      "latitude": 26.555878333333332,
+      "longitude": 90.31859388888888,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4728.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4726.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4725.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4724.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4723.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_25",
+      "latitude": 26.454436752136754,
+      "longitude": 89.87101773504273,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4721.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_E4719.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4719.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4718.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4717.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4716.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4715.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4714.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4713.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4712.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4711.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4710.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4709.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_26",
+      "latitude": 26.577387037037038,
+      "longitude": 88.98628333333333,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4708.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_E4707.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4707.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_27",
+      "latitude": 26.552778611111115,
+      "longitude": 88.71566666666666,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_E4706.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4706.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_E4705.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4705.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_E4704.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4704.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4703.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4702.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4701.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_5_17_03_siliguri_guwahati/iphone/IMG_4700.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_28",
+      "latitude": 27.97486025462963,
+      "longitude": 94.48258979166667,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_15_27_03_Ziro_aalo/Drone/DJI_20260327121545_0086_D.JPG",
+        "/Volumes/Seagate_hdd/North_east/Day_15_27_03_Ziro_aalo/Drone/DJI_20260327121427_0085_D.JPG",
+        "/Volumes/Seagate_hdd/North_east/Day_15_27_03_Ziro_aalo/iphone/IMG_5494.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_15_27_03_Ziro_aalo/iphone/IMG_5493.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_15_27_03_Ziro_aalo/iphone/IMG_5492.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_15_27_03_Ziro_aalo/iphone/IMG_5491.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_29",
+      "latitude": 28.19544861111111,
+      "longitude": 94.73556111111111,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_15_27_03_Ziro_aalo/iphone/IMG_5495.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_16_28_03_aalo_mechuka/iPhone/IMG_5499.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_30",
+      "latitude": 26.6372162037037,
+      "longitude": 92.82252835648148,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4822.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4821.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4820.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4816.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4813.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4812.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4811.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4810.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4809.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4808.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4803.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4802.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4801.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4800.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4799.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4798.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4797.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4796.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4795.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4831.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4830.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4829.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4828.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4827.HEIC"
+      ],
+      "location_name": "Batamari"
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_31",
+      "latitude": 26.17733531746032,
+      "longitude": 92.02998015873015,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4794.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4793.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4792.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4791.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4790.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4789.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4788.HEIC"
+      ],
+      "location_name": "Sonapur"
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_32",
+      "latitude": 26.225140046296293,
+      "longitude": 91.89862754629631,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4786.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4785.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4784.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4783.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4779.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4778.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4777.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4776.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4773.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4772.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4770.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_6_18_03_guwahati_tezpur/iPhone/IMG_4769.HEIC"
+      ],
+      "location_name": "Chandrapur"
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_33",
+      "latitude": 27.145906888888888,
+      "longitude": 92.55458122222223,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5427.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5426.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5425.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5424.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5423.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4870.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4869.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4868.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4867.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4866.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4865.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4864.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4863.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4862.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4861.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4860.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4859.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4858.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4857.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4856.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4855.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4854.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4853.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4852.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4851.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_34",
+      "latitude": 27.395218901340996,
+      "longitude": 92.2664732940613,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5422.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5421.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5420.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4890.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/Drone/DJI_20260320090657_0037_D.JPG",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/Drone/DJI_20260320060842_0035_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/Drone/DJI_20260320060829_0034_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/Drone/DJI_20260320060818_0033_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/Drone/DJI_20260320060802_0032_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/Drone/DJI_20260320060752_0031_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4954.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4953.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4952.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4951.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4950.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4949.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4948.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4946.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4943.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4941.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/Drone/PANORAMA/001_0037/PANO_0001.JPG",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/Drone/PANORAMA/001_0037/PANO_0002.JPG",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/Drone/PANORAMA/001_0037/PANO_0003.JPG",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/Drone/PANORAMA/001_0037/PANO_0004.JPG",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/Drone/PANORAMA/001_0037/PANO_0005.JPG",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/Drone/PANORAMA/001_0037/PANO_0006.JPG",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/Drone/PANORAMA/001_0037/PANO_0007.JPG",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/Drone/PANORAMA/001_0037/PANO_0008.JPG",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/Drone/PANORAMA/001_0037/PANO_0009.JPG"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_35",
+      "latitude": 27.5129875,
+      "longitude": 92.07805993589743,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5419.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5411.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5410.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5408.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5407.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5406.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5405.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5404.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5403.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5402.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5401.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5400.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5399.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5398.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5397.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5395.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5396.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5393.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5394.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5392.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5391.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5390.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5389.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5388.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5387.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_12_24_03_jung_tezpur/iphone/IMG_5386.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_36",
+      "latitude": 26.996915939814816,
+      "longitude": 92.72675514351852,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/Drone/DJI_20260319103751_0023_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/Drone/DJI_20260319103736_0022_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4842.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4841.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4840.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4839.HEIC"
+      ],
+      "location_name": "Chariduar"
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_37",
+      "latitude": 27.40586287878788,
+      "longitude": 92.28517247474747,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4924.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4923.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4922.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4921.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4918.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4912.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4911.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4904.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4903.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4900.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4893.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_38",
+      "latitude": 27.303005555555558,
+      "longitude": 92.4059125,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4889.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4887.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4886.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4885.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_39",
+      "latitude": 27.21285111111111,
+      "longitude": 92.45844444444444,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4883.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4882.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4879.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4878.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4877.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4876.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4875.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4874.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4873.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4871.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_40",
+      "latitude": 27.019854166666665,
+      "longitude": 92.63626851851852,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4849.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4848.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4847.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4846.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4845.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4844.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_41",
+      "latitude": 26.899132407407407,
+      "longitude": 92.80696111111111,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4837.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4834.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_7_19_03_tezpur_sangti/iphone/IMG_4832.HEIC"
+      ],
+      "location_name": "Chariduar"
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_42",
+      "latitude": 28.60148404761905,
+      "longitude": 94.1347911904762,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_16_28_03_aalo_mechuka/iPhone/IMG_5514.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5558.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5557.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5556.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5552.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5551.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5550.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5548.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5547.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5546.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5545.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5544.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5543.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5542.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5541.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5540.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5533.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5532.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5531.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5530.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5529.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5528.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5527.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5526.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5525.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5524.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5523.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5522.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5521.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5520.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_17_29_03_Mechuka/iphone/IMG_5518.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_18_30_03_mechuka_Pasighat/iphone/IMG_5566.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_18_30_03_mechuka_Pasighat/iphone/IMG_5565.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_18_30_03_mechuka_Pasighat/iphone/IMG_5564.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_18_30_03_mechuka_Pasighat/iphone/IMG_5563.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_43",
+      "latitude": 28.531109722222222,
+      "longitude": 94.29494791666666,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_16_28_03_aalo_mechuka/iPhone/IMG_5513.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_16_28_03_aalo_mechuka/iPhone/IMG_5512.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_18_30_03_mechuka_Pasighat/iphone/IMG_5568.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_18_30_03_mechuka_Pasighat/iphone/IMG_5567.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_44",
+      "latitude": 28.517010714285714,
+      "longitude": 94.49993650793651,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_16_28_03_aalo_mechuka/iPhone/IMG_5511.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_16_28_03_aalo_mechuka/iPhone/IMG_5510.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_16_28_03_aalo_mechuka/iPhone/IMG_5508.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_16_28_03_aalo_mechuka/iPhone/IMG_5504.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_16_28_03_aalo_mechuka/iPhone/IMG_5502.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_18_30_03_mechuka_Pasighat/iphone/IMG_5570.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_18_30_03_mechuka_Pasighat/iphone/IMG_5569.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_45",
+      "latitude": 27.40867070707071,
+      "longitude": 92.13302361111111,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4982.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4981.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4979.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4978.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4977.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4976.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4975.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4974.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4973.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4972.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4971.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4970.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4969.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4968.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4967.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4966.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4965.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4964.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4963.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4961.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4960.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_8_20_03_sangti_tawang/iphone/IMG_4959.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_46",
+      "latitude": 28.53493611111111,
+      "longitude": 94.59725833333333,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_18_30_03_mechuka_Pasighat/iphone/IMG_5571.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_47",
+      "latitude": 27.712990719696965,
+      "longitude": 91.88954602272727,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5257.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5256.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5255.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5254.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5252.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5251.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5248.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5247.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5244.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5243.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5241.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5240.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5239.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5238.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5236.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5235.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5234.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5233.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5232.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5231.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5230.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5229.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5227.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5226.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5224.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5225.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5223.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5222.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5221.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5220.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5219.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5218.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5217.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5214.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5211.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5210.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5208.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5207.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5206.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5205.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5204.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_E5199.JPG",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5199.JPG",
+        "/Volumes/Seagate_hdd/North_east/Day_10_22_03_tawand_Bumla_jang/iphone/IMG_5196.HEIC"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_48",
+      "latitude": 27.887245543402777,
+      "longitude": 96.35329071527777,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_19_31_03_pasighat_tezu_camp/iphone/IMG_5614.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_19_31_03_pasighat_tezu_camp/iphone/IMG_5613.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_19_31_03_pasighat_tezu_camp/iphone/IMG_5612.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_19_31_03_pasighat_tezu_camp/iphone/IMG_5602.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_19_31_03_pasighat_tezu_camp/iphone/IMG_5601.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_19_31_03_pasighat_tezu_camp/iphone/IMG_5600.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_19_31_03_pasighat_tezu_camp/iphone/IMG_5592.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_19_31_03_pasighat_tezu_camp/iphone/IMG_5591.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_19_31_03_pasighat_tezu_camp/iphone/IMG_5590.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_19_31_03_pasighat_tezu_camp/iphone/IMG_5589.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_19_31_03_pasighat_tezu_camp/iphone/IMG_5588.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_19_31_03_pasighat_tezu_camp/iphone/IMG_5587.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_19_31_03_pasighat_tezu_camp/iphone/IMG_5586.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_19_31_03_pasighat_tezu_camp/iphone/IMG_5585.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_19_31_03_pasighat_tezu_camp/Drone/DJI_20260331152453_0005_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_19_31_03_pasighat_tezu_camp/Drone/DJI_20260331152424_0004_D.DNG"
+      ]
+    },
+    {
+      "month": "March 2026",
+      "cluster_id": "cluster_49",
+      "latitude": 28.052573148148152,
+      "longitude": 95.33133518518518,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_19_31_03_pasighat_tezu_camp/iphone/IMG_5584.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_19_31_03_pasighat_tezu_camp/iphone/IMG_5583.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_19_31_03_pasighat_tezu_camp/iphone/IMG_5581.HEIC"
+      ]
+    },
+    {
+      "month": "April 2026",
+      "cluster_id": "cluster_50",
+      "latitude": 28.156928781400968,
+      "longitude": 97.02875478623189,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_20_01_04_Tezu_walong/iphone/IMG_5653.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/iPhone/IMG_5705.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/iPhone/IMG_5698.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/iPhone/IMG_5665.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/iPhone/IMG_5664.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/iPhone/IMG_5658.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/iPhone/IMG_5657.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/iPhone/IMG_5656.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/Drone/DJI_20260402135436_0010_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/Drone/DJI_20260402135452_0011_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/Drone/DJI_20260402144908_0013_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/Drone/DJI_20260402144921_0014_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/Drone/DJI_20260402144927_0015_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/Drone/DJI_20260402144941_0016_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_22_03_04_DongValley_tezu/Drone/DJI_20260403133127_0027_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_22_03_04_DongValley_tezu/Drone/DJI_20260403133107_0026_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_22_03_04_DongValley_tezu/Drone/DJI_20260403054854_0022_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_22_03_04_DongValley_tezu/Drone/DJI_20260403054850_0021_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_22_03_04_DongValley_tezu/Drone/DJI_20260403054841_0020_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_22_03_04_DongValley_tezu/iPhone/IMG_5752.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_22_03_04_DongValley_tezu/iPhone/IMG_5751.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_22_03_04_DongValley_tezu/iPhone/IMG_5747.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_22_03_04_DongValley_tezu/iPhone/IMG_5746.HEIC"
+      ]
+    },
+    {
+      "month": "April 2026",
+      "cluster_id": "cluster_51",
+      "latitude": 28.037369444444447,
+      "longitude": 96.43903333333334,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_20_01_04_Tezu_walong/iphone/IMG_5637.HEIC"
+      ]
+    },
+    {
+      "month": "April 2026",
+      "cluster_id": "cluster_48",
+      "latitude": 27.925680555555555,
+      "longitude": 96.39202388888889,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_20_01_04_Tezu_walong/iphone/IMG_5633.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_20_01_04_Tezu_walong/iphone/IMG_5632.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_20_01_04_Tezu_walong/iphone/IMG_5631.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_20_01_04_Tezu_walong/iphone/IMG_E5630.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_20_01_04_Tezu_walong/iphone/IMG_5630.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_20_01_04_Tezu_walong/iphone/IMG_5629.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_20_01_04_Tezu_walong/iphone/IMG_5628.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_20_01_04_Tezu_walong/iphone/IMG_5623.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_20_01_04_Tezu_walong/iphone/IMG_5620.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_20_01_04_Tezu_walong/iphone/IMG_5619.HEIC"
+      ]
+    },
+    {
+      "month": "April 2026",
+      "cluster_id": "cluster_52",
+      "latitude": 28.290310813492063,
+      "longitude": 97.02081746031747,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/iPhone/IMG_5694.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/iPhone/IMG_5693.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/iPhone/IMG_5692.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/iPhone/IMG_5691.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/iPhone/IMG_5690.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/iPhone/IMG_5688.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/iPhone/IMG_5689.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/iPhone/IMG_5687.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/iPhone/IMG_5685.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/iPhone/IMG_5686.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/iPhone/IMG_5684.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/iPhone/IMG_5683.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/iPhone/IMG_5682.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_21_02_04_walong_dong_valley/iPhone/IMG_5667.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_22_03_04_DongValley_tezu/iPhone/IMG_5737.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_22_03_04_DongValley_tezu/iPhone/IMG_5734.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_22_03_04_DongValley_tezu/iPhone/IMG_5733.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_22_03_04_DongValley_tezu/iPhone/IMG_5732.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_22_03_04_DongValley_tezu/iPhone/IMG_5731.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_22_03_04_DongValley_tezu/iPhone/IMG_5730.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_22_03_04_DongValley_tezu/iPhone/IMG_5729.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_22_03_04_DongValley_tezu/iPhone/IMG_5728.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_22_03_04_DongValley_tezu/iPhone/IMG_5725.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_22_03_04_DongValley_tezu/iPhone/IMG_5721.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_22_03_04_DongValley_tezu/iPhone/IMG_5720.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_22_03_04_DongValley_tezu/iPhone/IMG_5719.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_22_03_04_DongValley_tezu/iPhone/IMG_5718.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_22_03_04_DongValley_tezu/iPhone/IMG_5717.HEIC"
+      ]
+    },
+    {
+      "month": "April 2026",
+      "cluster_id": "cluster_53",
+      "latitude": 27.434241742063495,
+      "longitude": 94.84486202777778,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_23_04_04_tezu_Majuli/Drone/DJI_20260404124659_0036_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_23_04_04_tezu_Majuli/Drone/DJI_20260404124654_0035_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_23_04_04_tezu_Majuli/Drone/DJI_20260404124507_0033_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_23_04_04_tezu_Majuli/Drone/DJI_20260404124500_0032_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_23_04_04_tezu_Majuli/iPhone/IMG_5787.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_23_04_04_tezu_Majuli/iPhone/IMG_5786.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_23_04_04_tezu_Majuli/iPhone/IMG_5785.HEIC"
+      ]
+    },
+    {
+      "month": "April 2026",
+      "cluster_id": "cluster_54",
+      "latitude": 26.92925993402778,
+      "longitude": 94.15457263310185,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_23_04_04_tezu_Majuli/iPhone/IMG_5798.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_23_04_04_tezu_Majuli/iPhone/IMG_5797.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_23_04_04_tezu_Majuli/iPhone/IMG_5796.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_23_04_04_tezu_Majuli/iPhone/IMG_5792.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_23_04_04_tezu_Majuli/iPhone/IMG_5791.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_24_05_04_Majuli/Drone/DJI_20260405172346_0056_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_24_05_04_Majuli/Drone/DJI_20260405172334_0055_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_24_05_04_Majuli/Drone/DJI_20260405172304_0054_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_24_05_04_Majuli/Drone/DJI_20260405172233_0053_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_24_05_04_Majuli/Drone/DJI_20260405172222_0052_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_24_05_04_Majuli/Drone/DJI_20260405171829_0050_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_24_05_04_Majuli/Drone/DJI_20260405171821_0049_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_24_05_04_Majuli/iPhone/IMG_5843.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_24_05_04_Majuli/iPhone/IMG_5842.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_24_05_04_Majuli/iPhone/IMG_5841.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_24_05_04_Majuli/iPhone/IMG_5840.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_24_05_04_Majuli/iPhone/IMG_E5840.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_24_05_04_Majuli/iPhone/IMG_5832.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_24_05_04_Majuli/iPhone/IMG_5831.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_24_05_04_Majuli/iPhone/IMG_5830.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_24_05_04_Majuli/iPhone/IMG_5829.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_24_05_04_Majuli/iPhone/IMG_5828.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_24_05_04_Majuli/iPhone/IMG_5827.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_24_05_04_Majuli/iPhone/IMG_5826.HEIC"
+      ],
+      "location_name": "Kamalabari"
+    },
+    {
+      "month": "April 2026",
+      "cluster_id": "cluster_55",
+      "latitude": 27.795916666666667,
+      "longitude": 95.67601180555556,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_23_04_04_tezu_Majuli/iPhone/IMG_5780.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_23_04_04_tezu_Majuli/iPhone/IMG_5779.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_23_04_04_tezu_Majuli/iPhone/IMG_5778.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_23_04_04_tezu_Majuli/iPhone/IMG_5777.HEIC"
+      ],
+      "location_name": "Sadiya"
+    },
+    {
+      "month": "April 2026",
+      "cluster_id": "cluster_56",
+      "latitude": 27.870903472222224,
+      "longitude": 95.94745069444446,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_23_04_04_tezu_Majuli/iPhone/IMG_5776.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_23_04_04_tezu_Majuli/iPhone/IMG_5775.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_23_04_04_tezu_Majuli/iPhone/IMG_5774.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_23_04_04_tezu_Majuli/iPhone/IMG_5773.HEIC"
+      ]
+    },
+    {
+      "month": "April 2026",
+      "cluster_id": "cluster_57",
+      "latitude": 27.021753703703705,
+      "longitude": 94.26923379629629,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_24_05_04_Majuli/iPhone/IMG_5824.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_24_05_04_Majuli/iPhone/IMG_5823.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_24_05_04_Majuli/iPhone/IMG_5822.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_24_05_04_Majuli/iPhone/IMG_5821.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_24_05_04_Majuli/iPhone/IMG_5815.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_24_05_04_Majuli/iPhone/IMG_5800.HEIC"
+      ]
+    },
+    {
+      "month": "April 2026",
+      "cluster_id": "cluster_58",
+      "latitude": 26.611444111111112,
+      "longitude": 93.41083433333333,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_26_06_04_Majuli_kaziranga/iphone/IMG_5881.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_26_06_04_Majuli_kaziranga/iphone/IMG_5869.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_26_06_04_Majuli_kaziranga/iphone/IMG_5868.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_26_06_04_Majuli_kaziranga/iphone/IMG_5866.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_26_06_04_Majuli_kaziranga/iphone/IMG_5865.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_27_07_04_Kaziranga/iPhone/IMG_5935.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_27_07_04_Kaziranga/iPhone/IMG_5934.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_27_07_04_Kaziranga/iPhone/IMG_5933.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_27_07_04_Kaziranga/iPhone/IMG_5932.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_27_07_04_Kaziranga/iPhone/IMG_5931.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_27_07_04_Kaziranga/iPhone/IMG_5923.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_27_07_04_Kaziranga/iPhone/IMG_5922.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_27_07_04_Kaziranga/iPhone/IMG_5921.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_27_07_04_Kaziranga/iPhone/IMG_5905.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_27_07_04_Kaziranga/iPhone/IMG_5904.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_27_07_04_Kaziranga/iPhone/IMG_5903.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_27_07_04_Kaziranga/iPhone/IMG_5895.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_27_07_04_Kaziranga/iPhone/IMG_5894.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_28_08_04_Kaziranga_shillong/iPhone/IMG_5959.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_28_08_04_Kaziranga_shillong/iPhone/IMG_5958.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_28_08_04_Kaziranga_shillong/iPhone/IMG_5957.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_28_08_04_Kaziranga_shillong/iPhone/IMG_5956.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_28_08_04_Kaziranga_shillong/iPhone/IMG_5955.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_28_08_04_Kaziranga_shillong/iPhone/IMG_5954.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_28_08_04_Kaziranga_shillong/iPhone/IMG_5953.HEIC"
+      ]
+    },
+    {
+      "month": "April 2026",
+      "cluster_id": "cluster_59",
+      "latitude": 26.581597222222218,
+      "longitude": 93.29101296296297,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_27_07_04_Kaziranga/iPhone/IMG_5888.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_27_07_04_Kaziranga/iPhone/IMG_5887.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_27_07_04_Kaziranga/iPhone/IMG_5886.HEIC"
+      ]
+    },
+    {
+      "month": "April 2026",
+      "cluster_id": "cluster_60",
+      "latitude": 25.61839861111111,
+      "longitude": 91.8976875,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_28_08_04_Kaziranga_shillong/iPhone/IMG_5967.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_28_08_04_Kaziranga_shillong/iPhone/IMG_5962.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/iPhone/IMG_6003.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/iPhone/IMG_6001.HEIC"
+      ]
+    },
+    {
+      "month": "April 2026",
+      "cluster_id": "cluster_61",
+      "latitude": 26.11190277777778,
+      "longitude": 92.33312222222222,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_28_08_04_Kaziranga_shillong/iPhone/IMG_5960.HEIC"
+      ]
+    },
+    {
+      "month": "April 2026",
+      "cluster_id": "cluster_62",
+      "latitude": 25.46192383796296,
+      "longitude": 91.93049379166666,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/Drone/DJI_20260410075912_0026_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/Drone/DJI_20260410075905_0025_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/Drone/DJI_20260410075855_0024_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/Drone/DJI_20260410075842_0023_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/Drone/DJI_20260410075838_0022_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/Drone/DJI_20260410075830_0021_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/Drone/DJI_20260410075823_0020_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/Drone/DJI_20260410075820_0019_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/iPhone/IMG_5996.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/iPhone/IMG_5995.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/iPhone/IMG_5993.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/iPhone/IMG_5992.HEIC"
+      ]
+    },
+    {
+      "month": "April 2026",
+      "cluster_id": "cluster_63",
+      "latitude": 25.477487382936506,
+      "longitude": 92.09482149404762,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/Drone/DJI_20260410055334_0013_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/Drone/DJI_20260410055329_0012_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/Drone/DJI_20260410055111_0010_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/Drone/DJI_20260410055009_0008_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/Drone/DJI_20260410055002_0007_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/Drone/DJI_20260410054956_0006_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/Drone/DJI_20260410054927_0005_D.DNG",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/iPhone/IMG_5991.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/iPhone/IMG_5989.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/iPhone/IMG_5988.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/iPhone/IMG_5987.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/iPhone/IMG_5986.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/iPhone/IMG_5979.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/iPhone/IMG_5978.HEIC"
+      ]
+    },
+    {
+      "month": "April 2026",
+      "cluster_id": "cluster_22",
+      "latitude": 26.116997222222224,
+      "longitude": 91.78716527777777,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/iPhone/IMG_6007.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/iPhone/IMG_6006.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/iPhone/IMG_6005.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_30_10_04_shillong_nongjrong_guwahati/iPhone/IMG_6004.HEIC"
+      ]
+    },
+    {
+      "month": "April 2026",
+      "cluster_id": "cluster_18",
+      "latitude": 26.73218194444444,
+      "longitude": 88.44495694444444,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_31_11_04_Guwahati_Siliguri/iPhone/IMG_6021.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_31_11_04_Guwahati_Siliguri/iPhone/IMG_6025.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_32_12_04_Siliguri_varanasi/iPhone/IMG_6031.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_32_12_04_Siliguri_varanasi/iPhone/IMG_6030.HEIC"
+      ]
+    },
+    {
+      "month": "April 2026",
+      "cluster_id": "cluster_8",
+      "latitude": 25.27408611111111,
+      "longitude": 83.01363472222222,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_32_12_04_Siliguri_varanasi/iPhone/IMG_6037.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_33_13_04_Varanasi_Nagpur_home/iPhone/IMG_6041.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_33_13_04_Varanasi_Nagpur_home/iPhone/IMG_6040.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_33_13_04_Varanasi_Nagpur_home/iPhone/IMG_6039.HEIC"
+      ]
+    },
+    {
+      "month": "April 2026",
+      "cluster_id": "cluster_15",
+      "latitude": 25.723502777777774,
+      "longitude": 84.81295,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_32_12_04_Siliguri_varanasi/iPhone/IMG_6035.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_32_12_04_Siliguri_varanasi/iPhone/IMG_6034.HEIC"
+      ]
+    },
+    {
+      "month": "April 2026",
+      "cluster_id": "cluster_64",
+      "latitude": 21.068618253968253,
+      "longitude": 78.02984722222222,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_33_13_04_Varanasi_Nagpur_home/iPhone/IMG_6054.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_33_13_04_Varanasi_Nagpur_home/iPhone/IMG_6053.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_33_13_04_Varanasi_Nagpur_home/iPhone/IMG_6052.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_33_13_04_Varanasi_Nagpur_home/iPhone/IMG_6051.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_33_13_04_Varanasi_Nagpur_home/iPhone/IMG_6050.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_33_13_04_Varanasi_Nagpur_home/iPhone/IMG_6049.HEIC",
+        "/Volumes/Seagate_hdd/North_east/Day_33_13_04_Varanasi_Nagpur_home/iPhone/IMG_6048.HEIC"
+      ]
+    },
+    {
+      "month": "April 2026",
+      "cluster_id": "cluster_65",
+      "latitude": 23.652552777777775,
+      "longitude": 80.26861666666666,
+      "photos": [
+        "/Volumes/Seagate_hdd/North_east/Day_33_13_04_Varanasi_Nagpur_home/iPhone/IMG_6044.HEIC"
+      ]
     }
   ],
   "user_preferences": {
     "filters": {
       "selectedYears": [
-        "2025"
+        "2026"
       ],
       "selectedMonths": [
-        "August"
+        "March",
+        "April"
       ]
     },
     "map_config": {
       "showMarkersAsDots": false,
       "showRoute": false,
-      "routeOrder": "chronological"
+      "routeOrder": "proximity"
     }
   }
 }
