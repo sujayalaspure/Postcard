@@ -64,6 +64,31 @@ if [ ${#MISSING_DEPS[@]} -ne 0 ]; then
 fi
 
 echo -e "${GREEN}✓${NC} All dependencies available"
+
+# Check for video extraction tools
+echo ""
+echo -e "${BLUE}→${NC} Checking video support tools..."
+VIDEO_TOOLS_MISSING=0
+
+if ! command -v ffprobe &> /dev/null; then
+    echo -e "${YELLOW}⚠${NC}  ffprobe not found (needed for video metadata)"
+    VIDEO_TOOLS_MISSING=1
+fi
+
+if ! command -v exiftool &> /dev/null; then
+    echo -e "${YELLOW}⚠${NC}  exiftool not found (needed for video metadata)"
+    VIDEO_TOOLS_MISSING=1
+fi
+
+if [ $VIDEO_TOOLS_MISSING -eq 1 ]; then
+    echo ""
+    echo -e "${YELLOW}Note:${NC} To extract GPS data from videos, install:"
+    echo "  ${GREEN}brew install ffmpeg exiftool${NC}"
+    echo ""
+    echo "See Doc/VIDEO_EXTRACTION_SETUP.md for details"
+else
+    echo -e "${GREEN}✓${NC} Video support tools available (ffmpeg + exiftool)"
+fi
 echo ""
 echo -e "${BLUE}========================================${NC}"
 echo -e "${GREEN}Starting Flask Web Server...${NC}"

@@ -7,6 +7,43 @@ from datetime import datetime
 from pathlib import Path
 
 
+def convert_dms_to_decimal(dms_str):
+    """Convert GPS coordinates from DMS (Degrees Minutes Seconds) to decimal.
+    
+    Args:
+        dms_str: String like "28 deg 35' 59.28\" N" or "94 deg 8' 5.64\" E"
+        
+    Returns:
+        Float decimal degrees
+    """
+    try:
+        # Remove extra spaces and normalize
+        dms_str = dms_str.strip()
+        
+        # Check for direction (N/S/E/W)
+        direction = 1
+        if dms_str.endswith(('S', 'W')):
+            direction = -1
+        dms_str = dms_str.rstrip('NSEW ').strip()
+        
+        # Parse degrees, minutes, seconds
+        # Handle formats like "28 deg 35' 59.28\"" or "28°35'59.28\""
+        parts = re.split(r'[°\s]+deg[rees]*[\s]+|[\'′]|[\"″]', dms_str)
+        parts = [p.strip() for p in parts if p.strip()]
+        
+        if len(parts) >= 1:
+            degrees = float(parts[0])
+            minutes = float(parts[1]) if len(parts) > 1 else 0
+            seconds = float(parts[2]) if len(parts) > 2 else 0
+            
+            decimal = degrees + (minutes / 60.0) + (seconds / 3600.0)
+            return decimal * direction
+    except Exception:
+        pass
+    
+    return None
+
+
 def is_video_file(file_path):
     """Check if file is a video based on extension."""
     video_extensions = {'.mp4', '.mov', '.m4v', '.avi', '.mkv', '.wmv', '.flv', '.webm', '.3gp', '.mts'}
@@ -137,8 +174,17 @@ def extract_video_metadata_exiftool(video_path):
                 lat = None
                 lon = None
                 
-                # Try QuickTime GPS
-                if 'Keys:GPSCoordinates' in tags:
+                # Try QuickTime:GPSCoordinates (format: "28 deg 35' 59.28" N, 94 deg 8' 5.64" E, altitude...")
+                if 'QuickTime:GPSCoordinates' in tags:
+                    gps_str = tags['QuickTime:GPSCoordinates']
+                    # Split by comma to separate lat, lon, altitude
+                    parts = [p.strip() for p in gps_str.split(',')]
+                    if len(parts) >= 2:
+                        lat = convert_dms_to_decimal(parts[0])
+                        lon = convert_dms_to_decimal(parts[1])
+                
+                # Try Keys:GPSCoordinates (simpler format: "37.7749, -122.4194")
+                if lat is None and 'Keys:GPSCoordinates' in tags:
                     gps_str = tags['Keys:GPSCoordinates']
                     # Parse formats like "37.7749, -122.4194" or "+37.7749-122.4194"
                     gps_match = re.search(r'([+-]?\d+\.?\d*)[,\s]+([+-]?\d+\.?\d*)', gps_str)
@@ -149,18 +195,24 @@ def extract_video_metadata_exiftool(video_path):
                         except ValueError:
                             pass
                 
-                # Try Composite GPS
+                # Try Composite GPS (may be in DMS format)
                 if lat is None and 'Composite:GPSLatitude' in tags:
+                    lat_str = str(tags['Composite:GPSLatitude'])
+                    # Try direct float conversion first
                     try:
-                        lat = float(tags['Composite:GPSLatitude'])
+                        lat = float(lat_str)
                     except (ValueError, TypeError):
-                        pass
+                        # Try DMS parsing
+                        lat = convert_dms_to_decimal(lat_str)
                 
                 if lon is None and 'Composite:GPSLongitude' in tags:
+                    lon_str = str(tags['Composite:GPSLongitude'])
+                    # Try direct float conversion first
                     try:
-                        lon = float(tags['Composite:GPSLongitude'])
+                        lon = float(lon_str)
                     except (ValueError, TypeError):
-                        pass
+                        # Try DMS parsing
+                        lon = convert_dms_to_decimal(lon_str)
                 
                 if lat is not None and lon is not None:
                     metadata['latitude'] = lat
@@ -177,7 +229,7 @@ def extract_video_metadata_exiftool(video_path):
 def get_video_metadata(video_path):
     """Extract metadata from video file.
     
-    Tries ffprobe first, then falls back to exiftool.
+    Uses both ffprobe and exiftool, preferring exiftool for GPS coordinates.
     
     Args:
         video_path: Path to video file
@@ -185,25 +237,33 @@ def get_video_metadata(video_path):
     Returns:
         dict with 'date', 'latitude', 'longitude' or None
     """
-    # Try ffprobe first (faster)
-    metadata = extract_video_metadata_ffprobe(video_path)
+    ffprobe_metadata = None
+    exiftool_metadata = None
     
-    # Fall back to exiftool if ffprobe didn't get what we need
-    if not metadata or ('latitude' not in metadata and 'date' not in metadata):
-        exiftool_metadata = extract_video_metadata_exiftool(video_path)
-        if exiftool_metadata:
-            if not metadata:
-                metadata = exiftool_metadata
-            else:
-                # Merge metadata, preferring exiftool for GPS if available
-                if 'latitude' in exiftool_metadata:
-                    metadata['latitude'] = exiftool_metadata['latitude']
-                if 'longitude' in exiftool_metadata:
-                    metadata['longitude'] = exiftool_metadata['longitude']
-                if 'date' not in metadata and 'date' in exiftool_metadata:
-                    metadata['date'] = exiftool_metadata['date']
+    # Try ffprobe first (faster, good for dates)
+    ffprobe_metadata = extract_video_metadata_ffprobe(video_path)
     
-    return metadata
+    # Try exiftool (more reliable for GPS)
+    exiftool_metadata = extract_video_metadata_exiftool(video_path)
+    
+    # Merge results, preferring exiftool for GPS coordinates
+    metadata = {}
+    
+    # Prefer exiftool for GPS (more accurate DMS parsing)
+    if exiftool_metadata and 'latitude' in exiftool_metadata:
+        metadata['latitude'] = exiftool_metadata['latitude']
+        metadata['longitude'] = exiftool_metadata['longitude']
+    elif ffprobe_metadata and 'latitude' in ffprobe_metadata:
+        metadata['latitude'] = ffprobe_metadata['latitude']
+        metadata['longitude'] = ffprobe_metadata['longitude']
+    
+    # Use ffprobe date if available, otherwise exiftool
+    if ffprobe_metadata and 'date' in ffprobe_metadata:
+        metadata['date'] = ffprobe_metadata['date']
+    elif exiftool_metadata and 'date' in exiftool_metadata:
+        metadata['date'] = exiftool_metadata['date']
+    
+    return metadata if metadata else None
 
 
 def get_video_gps(video_path):

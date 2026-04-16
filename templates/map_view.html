@@ -425,6 +425,18 @@
             transform: scale(1.02);
         }
         
+        .photo-item video {
+            width: 100%;
+            height: auto;
+            display: block;
+            cursor: pointer;
+            background: #000;
+        }
+        
+        .photo-item video:hover {
+            opacity: 0.95;
+        }
+        
         .photo-info {
             padding: 10px;
             padding-bottom: 5px;
@@ -1796,15 +1808,22 @@
             // Handle both string paths and photo objects with metadata
             currentPhotos = photos.map((photoData, index) => {
                 const photoPath = typeof photoData === 'string' ? photoData : photoData.path;
+                const fileName = photoPath.split('/').pop();
+                
+                // Always detect media type from file extension - don't trust cached value
+                const ext = fileName.toLowerCase().split('.').pop();
+                const videoExtensions = ['mp4', 'mov', 'm4v', 'avi', 'mkv', 'wmv', 'flv', 'webm', '3gp', 'mts'];
+                const mediaType = videoExtensions.includes(ext) ? 'video' : 'photo';
+                
                 return {
                     path: photoPath,
-                    fileName: photoPath.split('/').pop(),
+                    fileName: fileName,
                     folderPath: getLastTwoFolders(photoPath),
                     location: typeof photoData === 'object' ? photoData.location : null,
                     lat: typeof photoData === 'object' ? photoData.lat : null,
                     lon: typeof photoData === 'object' ? photoData.lon : null,
                     capturedDate: typeof photoData === 'object' ? photoData.date : null,
-                    mediaType: typeof photoData === 'object' ? photoData.media_type : 'photo',
+                    mediaType: mediaType,
                     index: index
                 };
             });
@@ -1878,16 +1897,27 @@
                 // Create media element (video or image)
                 let mediaHtml;
                 if (isVideo) {
+                    // For videos, show a card with "Open in Finder" button
                     mediaHtml = `
-                        <video 
-                            src="/photo/${encodedPath}" 
-                            controls 
-                            style="width: 100%; height: auto; border-radius: 8px; cursor: pointer;"
-                            onclick="openLightbox(${index})"
-                            onerror="this.parentElement.innerHTML='<div style=&quot;padding: 20px; text-align: center; color: #999;&quot;>🎥 Video not accessible<br><small>${photo.fileName}</small></div>'"
-                            preload="metadata">
-                            Your browser does not support the video tag.
-                        </video>
+                        <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); 
+                                    padding: 40px 20px; text-align: center; color: white;
+                                    border-radius: 8px; min-height: 200px; display: flex;
+                                    flex-direction: column; justify-content: center; align-items: center;">
+                            <div style="font-size: 64px; margin-bottom: 15px;">🎥</div>
+                            <div style="font-size: 16px; font-weight: bold; margin-bottom: 10px;">Video File</div>
+                            <div style="font-size: 12px; opacity: 0.9; margin-bottom: 20px; max-width: 200px;
+                                        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                                ${photo.fileName}
+                            </div>
+                            <button onclick="openVideoInFinder('${photo.path.replace(/'/g, "\\'")}')"
+                                    style="background: white; color: #667eea; border: none; padding: 12px 24px;
+                                           border-radius: 25px; font-weight: bold; cursor: pointer;
+                                           box-shadow: 0 4px 6px rgba(0,0,0,0.2); transition: all 0.3s;"
+                                    onmouseover="this.style.transform='scale(1.05)'"
+                                    onmouseout="this.style.transform='scale(1)'">
+                                📁 Open in Finder
+                            </button>
+                        </div>
                     `;
                 } else {
                     mediaHtml = `
@@ -2005,10 +2035,51 @@
             
             // Show/hide appropriate element
             if (isVideo) {
+                // For videos, show a nice "Open in Finder" card instead of video player
                 lightboxImg.style.display = 'none';
-                lightboxVideo.style.display = 'block';
-                lightboxVideo.src = `/photo/${encodedPath}`;
+                lightboxVideo.style.display = 'none';
+                
+                // Create or update video message div
+                let videoMsgDiv = document.getElementById('lightboxVideoMessage');
+                if (!videoMsgDiv) {
+                    videoMsgDiv = document.createElement('div');
+                    videoMsgDiv.id = 'lightboxVideoMessage';
+                    document.getElementById('lightboxContent').appendChild(videoMsgDiv);
+                }
+                
+                videoMsgDiv.innerHTML = `
+                    <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); 
+                                padding: 60px 40px; text-align: center; color: white;
+                                border-radius: 16px; max-width: 500px; margin: auto;
+                                box-shadow: 0 10px 40px rgba(0,0,0,0.3);">
+                        <div style="font-size: 96px; margin-bottom: 20px;">🎥</div>
+                        <div style="font-size: 24px; font-weight: bold; margin-bottom: 15px;">Video File</div>
+                        <div style="font-size: 14px; opacity: 0.9; margin-bottom: 30px; word-break: break-all;">
+                            ${photo.fileName}
+                        </div>
+                        <button onclick="openVideoInFinder('${photo.path.replace(/'/g, "\\'")}')"
+                                style="background: white; color: #667eea; border: none; padding: 16px 32px;
+                                       border-radius: 30px; font-size: 16px; font-weight: bold; cursor: pointer;
+                                       box-shadow: 0 4px 12px rgba(0,0,0,0.3); transition: all 0.3s;"
+                                onmouseover="this.style.transform='scale(1.1)'"
+                                onmouseout="this.style.transform='scale(1)'">
+                            🗂️ Open in Finder
+                        </button>
+                        <div style="font-size: 12px; opacity: 0.8; margin-top: 20px;">
+                            Video will open in your default video player
+                        </div>
+                    </div>
+                `;
+                videoMsgDiv.style.display = 'flex';
+                videoMsgDiv.style.alignItems = 'center';
+                videoMsgDiv.style.justifyContent = 'center';
             } else {
+                // Hide video message if exists
+                const videoMsgDiv = document.getElementById('lightboxVideoMessage');
+                if (videoMsgDiv) {
+                    videoMsgDiv.style.display = 'none';
+                }
+                
                 lightboxVideo.style.display = 'none';
                 lightboxImg.style.display = 'block';
                 lightboxImg.src = `/photo/${encodedPath}`;
@@ -2230,6 +2301,33 @@
             
             // Update button states
             updateLightboxButtons();
+        }
+        
+        function openVideoInFinder(videoPath) {
+            console.log('Opening video in Finder:', videoPath);
+            
+            fetch('/open_in_finder', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    file_path: videoPath
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    console.log('Video opened in Finder');
+                } else {
+                    console.error('Failed to open video:', data.error);
+                    alert('Failed to open file: ' + data.error);
+                }
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                alert('Error: ' + error.message);
+            });
         }
         
         function openInFinder() {

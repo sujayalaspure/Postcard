@@ -543,7 +543,7 @@ def geocode_cluster():
 
 @app.route('/photo/<path:photo_path>', strict_slashes=False)
 def serve_photo(photo_path):
-    """Serve a photo file."""
+    """Serve a photo or video file with range request support."""
     try:
         # URL decode the path
         from urllib.parse import unquote
@@ -562,8 +562,67 @@ def serve_photo(photo_path):
         if not os.path.exists(decoded_path) or not os.path.isfile(decoded_path):
             return f"Photo not found: {decoded_path}", 404
         
+        # Check if it's a video file
+        video_extensions = {'.mp4', '.mov', '.m4v', '.avi', '.mkv', '.wmv', '.flv', '.webm', '.3gp', '.mts'}
+        file_ext = os.path.splitext(decoded_path)[1].lower()
+        
+        if file_ext in video_extensions:
+            # Serve video with range request support for streaming
+            mime_types = {
+                '.mp4': 'video/mp4',
+                '.mov': 'video/quicktime',
+                '.m4v': 'video/x-m4v',
+                '.avi': 'video/x-msvideo',
+                '.mkv': 'video/x-matroska',
+                '.wmv': 'video/x-ms-wmv',
+                '.flv': 'video/x-flv',
+                '.webm': 'video/webm',
+                '.3gp': 'video/3gpp',
+                '.mts': 'video/mp2t'
+            }
+            mimetype = mime_types.get(file_ext, 'video/mp4')
+            
+            # Get file size
+            file_size = os.path.getsize(decoded_path)
+            
+            # Check for range request
+            range_header = request.headers.get('Range', None)
+            
+            if range_header:
+                # Parse range header
+                byte_range = range_header.replace('bytes=', '').split('-')
+                start = int(byte_range[0]) if byte_range[0] else 0
+                end = int(byte_range[1]) if len(byte_range) > 1 and byte_range[1] else file_size - 1
+                
+                # Ensure end doesn't exceed file size
+                end = min(end, file_size - 1)
+                length = end - start + 1
+                
+                # Read the requested chunk
+                with open(decoded_path, 'rb') as f:
+                    f.seek(start)
+                    data = f.read(length)
+                
+                # Create response with partial content
+                response = app.response_class(
+                    data,
+                    206,  # Partial Content
+                    mimetype=mimetype,
+                    direct_passthrough=True
+                )
+                response.headers.add('Content-Range', f'bytes {start}-{end}/{file_size}')
+                response.headers.add('Accept-Ranges', 'bytes')
+                response.headers.add('Content-Length', str(length))
+                return response
+            else:
+                # No range request, send entire file
+                response = send_file(decoded_path, mimetype=mimetype)
+                response.headers.add('Accept-Ranges', 'bytes')
+                response.headers.add('Content-Length', str(file_size))
+                return response
+        
         # Check if it's a HEIC file that needs conversion
-        if decoded_path.lower().endswith(('.heic', '.heif')):
+        elif decoded_path.lower().endswith(('.heic', '.heif')):
             from PIL import Image
             from pillow_heif import register_heif_opener
             import io
@@ -685,10 +744,10 @@ def generate_filtered_map():
             # Build media count display
             media_parts = []
             if total_photos > 0:
-                photo_text = "photo's" if total_photos != 1 else "photo"
+                photo_text = "photos" if total_photos != 1 else "photo"
                 media_parts.append(f'<span style="font-size: 20px;">📸</span> <span style="font-weight: bold;">{total_photos}</span> <span style="color: #666;">{photo_text}</span>')
             if total_videos > 0:
-                video_text = "video's" if total_videos != 1 else "video"
+                video_text = "videos" if total_videos != 1 else "video"
                 media_parts.append(f'<span style="font-size: 20px;">🎥</span> <span style="font-weight: bold;">{total_videos}</span> <span style="color: #666;">{video_text}</span>')
             
             media_count_html = '<br>'.join(media_parts) if media_parts else '<span style="color: #999;">No media</span>'
@@ -1610,6 +1669,18 @@ if __name__ == '__main__':
         
         .photo-item img:hover {
             transform: scale(1.02);
+        }
+        
+        .photo-item video {
+            width: 100%;
+            height: auto;
+            display: block;
+            cursor: pointer;
+            background: #000;
+        }
+        
+        .photo-item video:hover {
+            opacity: 0.95;
         }
         
         .photo-info {
@@ -2983,15 +3054,22 @@ if __name__ == '__main__':
             // Handle both string paths and photo objects with metadata
             currentPhotos = photos.map((photoData, index) => {
                 const photoPath = typeof photoData === 'string' ? photoData : photoData.path;
+                const fileName = photoPath.split('/').pop();
+                
+                // Always detect media type from file extension - don't trust cached value
+                const ext = fileName.toLowerCase().split('.').pop();
+                const videoExtensions = ['mp4', 'mov', 'm4v', 'avi', 'mkv', 'wmv', 'flv', 'webm', '3gp', 'mts'];
+                const mediaType = videoExtensions.includes(ext) ? 'video' : 'photo';
+                
                 return {
                     path: photoPath,
-                    fileName: photoPath.split('/').pop(),
+                    fileName: fileName,
                     folderPath: getLastTwoFolders(photoPath),
                     location: typeof photoData === 'object' ? photoData.location : null,
                     lat: typeof photoData === 'object' ? photoData.lat : null,
                     lon: typeof photoData === 'object' ? photoData.lon : null,
                     capturedDate: typeof photoData === 'object' ? photoData.date : null,
-                    mediaType: typeof photoData === 'object' ? photoData.media_type : 'photo',
+                    mediaType: mediaType,
                     index: index
                 };
             });
@@ -3065,16 +3143,27 @@ if __name__ == '__main__':
                 // Create media element (video or image)
                 let mediaHtml;
                 if (isVideo) {
+                    // For videos, show a card with "Open in Finder" button
                     mediaHtml = `
-                        <video 
-                            src="/photo/${encodedPath}" 
-                            controls 
-                            style="width: 100%; height: auto; border-radius: 8px; cursor: pointer;"
-                            onclick="openLightbox(${index})"
-                            onerror="this.parentElement.innerHTML='<div style=&quot;padding: 20px; text-align: center; color: #999;&quot;>🎥 Video not accessible<br><small>${photo.fileName}</small></div>'"
-                            preload="metadata">
-                            Your browser does not support the video tag.
-                        </video>
+                        <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); 
+                                    padding: 40px 20px; text-align: center; color: white;
+                                    border-radius: 8px; min-height: 200px; display: flex;
+                                    flex-direction: column; justify-content: center; align-items: center;">
+                            <div style="font-size: 64px; margin-bottom: 15px;">🎥</div>
+                            <div style="font-size: 16px; font-weight: bold; margin-bottom: 10px;">Video File</div>
+                            <div style="font-size: 12px; opacity: 0.9; margin-bottom: 20px; max-width: 200px;
+                                        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                                ${photo.fileName}
+                            </div>
+                            <button onclick="openVideoInFinder('${photo.path.replace(/'/g, "\\'")}')"
+                                    style="background: white; color: #667eea; border: none; padding: 12px 24px;
+                                           border-radius: 25px; font-weight: bold; cursor: pointer;
+                                           box-shadow: 0 4px 6px rgba(0,0,0,0.2); transition: all 0.3s;"
+                                    onmouseover="this.style.transform='scale(1.05)'"
+                                    onmouseout="this.style.transform='scale(1)'">
+                                📁 Open in Finder
+                            </button>
+                        </div>
                     `;
                 } else {
                     mediaHtml = `
@@ -3192,10 +3281,51 @@ if __name__ == '__main__':
             
             // Show/hide appropriate element
             if (isVideo) {
+                // For videos, show a nice "Open in Finder" card instead of video player
                 lightboxImg.style.display = 'none';
-                lightboxVideo.style.display = 'block';
-                lightboxVideo.src = `/photo/${encodedPath}`;
+                lightboxVideo.style.display = 'none';
+                
+                // Create or update video message div
+                let videoMsgDiv = document.getElementById('lightboxVideoMessage');
+                if (!videoMsgDiv) {
+                    videoMsgDiv = document.createElement('div');
+                    videoMsgDiv.id = 'lightboxVideoMessage';
+                    document.getElementById('lightboxContent').appendChild(videoMsgDiv);
+                }
+                
+                videoMsgDiv.innerHTML = `
+                    <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); 
+                                padding: 60px 40px; text-align: center; color: white;
+                                border-radius: 16px; max-width: 500px; margin: auto;
+                                box-shadow: 0 10px 40px rgba(0,0,0,0.3);">
+                        <div style="font-size: 96px; margin-bottom: 20px;">🎥</div>
+                        <div style="font-size: 24px; font-weight: bold; margin-bottom: 15px;">Video File</div>
+                        <div style="font-size: 14px; opacity: 0.9; margin-bottom: 30px; word-break: break-all;">
+                            ${photo.fileName}
+                        </div>
+                        <button onclick="openVideoInFinder('${photo.path.replace(/'/g, "\\'")}')"
+                                style="background: white; color: #667eea; border: none; padding: 16px 32px;
+                                       border-radius: 30px; font-size: 16px; font-weight: bold; cursor: pointer;
+                                       box-shadow: 0 4px 12px rgba(0,0,0,0.3); transition: all 0.3s;"
+                                onmouseover="this.style.transform='scale(1.1)'"
+                                onmouseout="this.style.transform='scale(1)'">
+                            🗂️ Open in Finder
+                        </button>
+                        <div style="font-size: 12px; opacity: 0.8; margin-top: 20px;">
+                            Video will open in your default video player
+                        </div>
+                    </div>
+                `;
+                videoMsgDiv.style.display = 'flex';
+                videoMsgDiv.style.alignItems = 'center';
+                videoMsgDiv.style.justifyContent = 'center';
             } else {
+                // Hide video message if exists
+                const videoMsgDiv = document.getElementById('lightboxVideoMessage');
+                if (videoMsgDiv) {
+                    videoMsgDiv.style.display = 'none';
+                }
+                
                 lightboxVideo.style.display = 'none';
                 lightboxImg.style.display = 'block';
                 lightboxImg.src = `/photo/${encodedPath}`;
@@ -3417,6 +3547,33 @@ if __name__ == '__main__':
             
             // Update button states
             updateLightboxButtons();
+        }
+        
+        function openVideoInFinder(videoPath) {
+            console.log('Opening video in Finder:', videoPath);
+            
+            fetch('/open_in_finder', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    file_path: videoPath
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    console.log('Video opened in Finder');
+                } else {
+                    console.error('Failed to open video:', data.error);
+                    alert('Failed to open file: ' + data.error);
+                }
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                alert('Error: ' + error.message);
+            });
         }
         
         function openInFinder() {
