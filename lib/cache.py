@@ -20,19 +20,24 @@ class ExtractionCache:
         if self.cache_file.exists():
             try:
                 with open(self.cache_file, 'r', encoding='utf-8') as f:
-                    return json.load(f)
+                    data = json.load(f)
+                data.setdefault('files', {})
+                data.setdefault('geocoding', {})
+                return data
             except (json.JSONDecodeError, IOError):
                 return {'files': {}, 'geocoding': {}, 'version': '1.0'}
         return {'files': {}, 'geocoding': {}, 'version': '1.0'}
     
     def save(self):
-        """Save cache to disk if modified."""
+        """Save cache to disk if modified (atomic: write temp file, then rename)."""
         if self.modified:
+            tmp = self.cache_file.with_name(self.cache_file.name + '.tmp')
             try:
-                with open(self.cache_file, 'w', encoding='utf-8') as f:
-                    json.dump(self.cache, f, indent=2)
+                with open(tmp, 'w', encoding='utf-8') as f:
+                    json.dump(self.cache, f, separators=(',', ':'))
+                tmp.replace(self.cache_file)
                 self.modified = False
-            except IOError as e:
+            except (IOError, OSError) as e:
                 print(f"Warning: Could not save cache: {e}")
     
     def _get_file_key(self, file_path, stat_info):
@@ -41,6 +46,27 @@ class ExtractionCache:
         key_data = f"{file_path}|{stat_info.st_size}|{stat_info.st_mtime}"
         return hashlib.md5(key_data.encode()).hexdigest()
     
+    def get_file_data_stat(self, file_path, stat_info, version=None):
+        """Like get_file_data, but reuses a stat result and checks a data version."""
+        cached = self.cache['files'].get(self._get_file_key(str(file_path), stat_info))
+        if (cached and cached.get('size') == stat_info.st_size
+                and cached.get('mtime') == stat_info.st_mtime):
+            data = cached.get('data')
+            if data and (version is None or data.get('v') == version):
+                return data
+        return None
+
+    def set_file_data_stat(self, file_path, stat_info, data):
+        """Like set_file_data, but reuses a stat result."""
+        self.cache['files'][self._get_file_key(str(file_path), stat_info)] = {
+            'path': str(file_path),
+            'size': stat_info.st_size,
+            'mtime': stat_info.st_mtime,
+            'cached_at': datetime.now().isoformat(timespec='seconds'),
+            'data': data,
+        }
+        self.modified = True
+
     def get_file_data(self, file_path):
         """Get cached file data if available and still valid.
         

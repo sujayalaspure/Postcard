@@ -227,43 +227,27 @@ def extract_video_metadata_exiftool(video_path):
 
 
 def get_video_metadata(video_path):
-    """Extract metadata from video file.
-    
-    Uses both ffprobe and exiftool, preferring exiftool for GPS coordinates.
-    
-    Args:
-        video_path: Path to video file
-        
+    """Extract metadata from a video file.
+
+    Delegates to lib.metadata (one exiftool call, local capture time, DJI SRT
+    sidecars, coordinate validation). Falls back to ffprobe if exiftool is
+    not installed.
+
     Returns:
-        dict with 'date', 'latitude', 'longitude' or None
+        dict with 'date' (local ISO), 'latitude', 'longitude' or None
     """
-    ffprobe_metadata = None
-    exiftool_metadata = None
-    
-    # Try ffprobe first (faster, good for dates)
-    ffprobe_metadata = extract_video_metadata_ffprobe(video_path)
-    
-    # Try exiftool (more reliable for GPS)
-    exiftool_metadata = extract_video_metadata_exiftool(video_path)
-    
-    # Merge results, preferring exiftool for GPS coordinates
+    from .metadata import extract_metadata
+    path = Path(video_path)
+    rec = extract_metadata([path], workers=1).get(path)
+    if not rec:
+        return None
     metadata = {}
-    
-    # Prefer exiftool for GPS (more accurate DMS parsing)
-    if exiftool_metadata and 'latitude' in exiftool_metadata:
-        metadata['latitude'] = exiftool_metadata['latitude']
-        metadata['longitude'] = exiftool_metadata['longitude']
-    elif ffprobe_metadata and 'latitude' in ffprobe_metadata:
-        metadata['latitude'] = ffprobe_metadata['latitude']
-        metadata['longitude'] = ffprobe_metadata['longitude']
-    
-    # Use ffprobe date if available, otherwise exiftool
-    if ffprobe_metadata and 'date' in ffprobe_metadata:
-        metadata['date'] = ffprobe_metadata['date']
-    elif exiftool_metadata and 'date' in exiftool_metadata:
-        metadata['date'] = exiftool_metadata['date']
-    
-    return metadata if metadata else None
+    if rec.get('lat') is not None:
+        metadata['latitude'] = rec['lat']
+        metadata['longitude'] = rec['lon']
+    if rec.get('date') and rec.get('date_source') != 'mtime':
+        metadata['date'] = rec['date']
+    return metadata or None
 
 
 def get_video_gps(video_path):

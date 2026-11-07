@@ -1,6 +1,7 @@
 """EXIF data extraction and processing."""
 
 from datetime import datetime
+import math
 import re
 from PIL import Image
 from PIL.ExifTags import TAGS, GPSTAGS
@@ -25,16 +26,19 @@ def get_exif_data(image_path):
     try:
         # Convert Path objects to string
         image_path_str = str(image_path)
-        image = Image.open(image_path_str)
-        # Try getexif() first (newer method)
-        exif_data = image.getexif()
-        if exif_data and len(exif_data) > 0:
-            return exif_data
-        # Fall back to old method
-        exif_data = image._getexif()
-        if exif_data:
-            return exif_data
-        return None
+        with Image.open(image_path_str) as image:
+            exif_data = image.getexif()
+            if exif_data and len(exif_data) > 0:
+                # TIFF-based files (DNG/RAW) read sub-IFDs lazily from the open
+                # file, so load GPS + Exif IFDs before the file is closed.
+                for ifd in (0x8825, 0x8769):
+                    try:
+                        exif_data.get_ifd(ifd)
+                    except Exception:
+                        pass
+                return exif_data
+            getter = getattr(image, '_getexif', None)
+            return getter() if getter else None
     except Exception:
         return None
 
@@ -73,86 +77,105 @@ def get_gps_info(exif_data):
 
 
 def convert_to_degrees(value):
-    """Convert GPS coordinates to degrees."""
+    """Convert an EXIF (deg, min, sec) rational triple to decimal degrees."""
     try:
-        d, m, s = value
-        return float(d) + (float(m) / 60.0) + (float(s) / 3600.0)
+        parts = [float(v) for v in value]
     except (TypeError, ValueError, ZeroDivisionError):
-        # Handle rational numbers or tuples
-        try:
-            if hasattr(value[0], 'numerator'):
-                d = float(value[0].numerator) / float(value[0].denominator)
-                m = float(value[1].numerator) / float(value[1].denominator)
-                s = float(value[2].numerator) / float(value[2].denominator)
-                return d + (m / 60.0) + (s / 3600.0)
-        except:
-            pass
-    return None
+        return None
+    while len(parts) < 3:
+        parts.append(0.0)
+    d, m, s = parts[:3]
+    result = d + m / 60.0 + s / 3600.0
+    return result if math.isfinite(result) else None
+
+
+def _ref(value, default):
+    """Normalize a GPS ref tag (may be str, bytes, or NUL-padded)."""
+    if isinstance(value, bytes):
+        value = value.decode('ascii', errors='ignore')
+    value = str(value or default).strip('\x00 ').upper()
+    return value[:1] or default
 
 
 def get_lat_lon(gps_info):
-    """Extract latitude and longitude from GPS info."""
+    """Extract signed (lat, lon) from GPS info, or (None, None) if invalid."""
     if not gps_info:
         return None, None
-    
-    try:
-        lat = gps_info.get('GPSLatitude')
-        lat_ref = gps_info.get('GPSLatitudeRef')
-        lon = gps_info.get('GPSLongitude')
-        lon_ref = gps_info.get('GPSLongitudeRef')
-        
-        if lat and lon and lat_ref and lon_ref:
-            lat = convert_to_degrees(lat)
-            lon = convert_to_degrees(lon)
-            
-            if lat and lon:
-                if lat_ref != 'N':
-                    lat = -lat
-                if lon_ref != 'E':
-                    lon = -lon
-                
-                return lat, lon
-    except Exception:
-        pass
-    
-    return None, None
+    from .metadata import valid_coords
+    lat = convert_to_degrees(gps_info.get('GPSLatitude'))
+    lon = convert_to_degrees(gps_info.get('GPSLongitude'))
+    if lat is None or lon is None:
+        return None, None
+    if _ref(gps_info.get('GPSLatitudeRef'), 'N') == 'S':
+        lat = -lat
+    if _ref(gps_info.get('GPSLongitudeRef'), 'E') == 'W':
+        lon = -lon
+    return valid_coords(lat, lon)
+
+
+EXIF_IFD = 0x8769
+_TAG_DATETIME_ORIGINAL = 36867
+_TAG_DATETIME_DIGITIZED = 36868
+_TAG_DATETIME = 306
+_TAG_OFFSET_ORIGINAL = 36881
+
+
+def _exif_dates(exif_data):
+    """Return (DateTimeOriginal, DateTimeDigitized, DateTime, OffsetTimeOriginal).
+
+    DateTimeOriginal/Digitized live in the Exif sub-IFD, not the base IFD, so
+    they must be fetched with get_ifd(0x8769) on modern Pillow.
+    """
+    sub = {}
+    if hasattr(exif_data, 'get_ifd'):
+        try:
+            sub = exif_data.get_ifd(EXIF_IFD) or {}
+        except Exception:
+            sub = {}
+    def pick(tag):
+        return sub.get(tag) or exif_data.get(tag)
+    return (pick(_TAG_DATETIME_ORIGINAL), pick(_TAG_DATETIME_DIGITIZED),
+            exif_data.get(_TAG_DATETIME), pick(_TAG_OFFSET_ORIGINAL))
 
 
 def get_date_from_exif(exif_data):
-    """Extract date from EXIF data."""
+    """Return the capture time: DateTimeOriginal > DateTimeDigitized > DateTime."""
     if not exif_data:
         return None
-    
-    for tag, value in exif_data.items():
-        decoded = TAGS.get(tag, tag)
-        if decoded in ['DateTimeOriginal', 'DateTime', 'DateTimeDigitized']:
-            try:
-                date_obj = datetime.strptime(str(value), '%Y:%m:%d %H:%M:%S')
-                return date_obj
-            except:
-                continue
-    
+    from .metadata import parse_datetime
+    for value in _exif_dates(exif_data)[:3]:
+        dt = parse_datetime(value)
+        if dt:
+            return dt
     return None
 
 
 def get_date_from_filename(filename):
     """Try to extract date from filename patterns."""
-    patterns = [
-        r'(\d{4})[-_]?(\d{2})[-_]?(\d{2})',  # YYYY-MM-DD or YYYYMMDD
-        r'(\d{4})(\d{2})(\d{2})',             # YYYYMMDD
-    ]
-    
-    for pattern in patterns:
-        match = re.search(pattern, filename)
-        if match:
-            try:
-                year, month, day = match.groups()
-                date_obj = datetime(int(year), int(month), int(day))
-                return date_obj
-            except:
-                continue
-    
-    return None
+    from .metadata import date_from_filename
+    return date_from_filename(filename)
+
+
+def read_photo_tags(image_path):
+    """Read a photo with Pillow and return exiftool-style tags for build_record."""
+    exif = get_exif_data(image_path)
+    if not exif:
+        return {}
+    tags = {}
+    lat, lon = get_lat_lon(get_gps_info(exif))
+    if lat is not None:
+        tags['Composite:GPSLatitude'] = lat
+        tags['Composite:GPSLongitude'] = lon
+    original, digitized, modified, offset = _exif_dates(exif)
+    if original:
+        tags['EXIF:DateTimeOriginal'] = str(original)
+    if digitized:
+        tags['EXIF:CreateDate'] = str(digitized)
+    if modified:
+        tags['EXIF:ModifyDate'] = str(modified)
+    if offset:
+        tags['EXIF:OffsetTimeOriginal'] = str(offset)
+    return tags
 
 
 def get_comprehensive_exif(image_path):

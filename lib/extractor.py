@@ -1,275 +1,233 @@
 """Core extraction logic and data processing."""
 
-from datetime import datetime
+import bisect
+import time
 from collections import defaultdict, Counter
-import math
+from datetime import datetime, timedelta
+from pathlib import Path
 
-from .exif_handler import (
-    get_exif_data, get_gps_info, get_lat_lon,
-    get_date_from_exif, get_date_from_filename
-)
-from .file_scanner import collect_media_files, PHOTO_EXTENSIONS, VIDEO_EXTENSIONS
 from .cache import ExtractionCache
+from .clustering import cluster_points, haversine_km
+from .file_scanner import collect_media_files
+from .metadata import extract_metadata, EXIFTOOL, FFPROBE
 
-# Import video handler
-try:
-    from .video_handler import get_video_gps, get_video_date, is_video_file
-    VIDEO_SUPPORT = True
-except ImportError:
-    VIDEO_SUPPORT = False
-    print("Warning: Video support not available. Install ffmpeg/exiftool for video metadata extraction.")
+# Bump when extraction logic changes so stale cached results are re-read.
+#   2: capture-time fixes (DateTimeOriginal, local video time), DJI SRT GPS,
+#      GPS validation, negative results cached.
+CACHE_VERSION = 2
+
+DEFAULT_CACHE_FILE = Path(__file__).resolve().parent.parent / '.extraction_cache.json'
+
+# Date sources reliable enough to borrow GPS from a nearby-in-time photo.
+_RELIABLE_DATE_SOURCES = {
+    'EXIF:DateTimeOriginal', 'EXIF:CreateDate', 'XMP:DateTimeOriginal', 'XMP:CreateDate',
+    'Keys:CreationDate', 'QuickTime:CreationDate', 'QuickTime:CreateDate',
+    'QuickTime:MediaCreateDate', 'srt', 'filename',
+}
+
+# Kept for backward compatibility with callers that check this flag.
+VIDEO_SUPPORT = bool(EXIFTOOL or FFPROBE)
 
 
 class LocationExtractor:
-    """Main class for extracting location data from media files."""
-    
-    def __init__(self, geolocator=None, progress_callback=None, use_cache=True, cache_file='.extraction_cache.json'):
+    """Extract location data from photos and videos.
+
+    Pipeline: scan -> cached/batched metadata read -> optional GPS inference
+    for un-geotagged media -> deterministic clustering -> group by month.
+    """
+
+    def __init__(self, geolocator=None, progress_callback=None, use_cache=True,
+                 cache_file=None, cluster_radius_km=10.0, infer_gps_minutes=30,
+                 workers=None):
         """Initialize the extractor.
-        
+
         Args:
-            geolocator: Geocoding service instance (optional, not used in direct mode)
-            progress_callback: Optional callback function(scanned, total)
-            use_cache: Whether to use file-based caching (default True)
-            cache_file: Path to cache file (default .extraction_cache.json)
+            geolocator: unused (kept for API compatibility)
+            progress_callback: optional callback(scanned, total)
+            use_cache: use the on-disk metadata cache
+            cache_file: cache path (default: .extraction_cache.json in project root)
+            cluster_radius_km: max distance from a photo to its cluster center
+            infer_gps_minutes: give un-geotagged media the location of the
+                closest-in-time geotagged item if within this many minutes
+                (0 disables)
+            workers: parallel metadata readers (default: 4)
         """
         self.geolocator = geolocator
         self.progress_callback = progress_callback
         self.use_cache = use_cache
-        self.extraction_cache = ExtractionCache(cache_file) if use_cache else None
-        self.clusters = []  # List of coordinate clusters
+        self.extraction_cache = (
+            ExtractionCache(str(cache_file or DEFAULT_CACHE_FILE)) if use_cache else None
+        )
+        self.cluster_radius_km = cluster_radius_km
+        self.infer_gps_minutes = infer_gps_minutes
+        self.workers = workers
+        self.clusters = {}
         self.cache_hits = 0
         self.cache_misses = 0
-        self.cluster_radius_km = 10  # 10km clustering radius
-        
+        self.stats = {}
+
+    # ------------------------------------------------------------------
     def process_files(self, folder_paths):
         """Process all media files and extract location data.
-        
+
         Args:
-            folder_paths: Single path string or list of path strings
-            
+            folder_paths: single path string or list of path strings
+
         Returns:
-            Dictionary of location data organized by month and cluster
+            {month: {cluster_id: {'folders': set, 'coords': [(lat, lon)],
+                                  'photos': [path], 'dates': [datetime],
+                                  'media_types': [str]}}}
         """
-        # Collect all media files
+        t0 = time.time()
         media_files = collect_media_files(folder_paths)
-        
-        print(f"Found {len(media_files)} media files to process\n")
-        
-        # Initialize progress
-        if self.progress_callback:
-            self.progress_callback(0, len(media_files))
-        
-        # Process each file
+        total = len(media_files)
+        print(f"Found {total} media files to process")
+        self._progress(0, total)
+
+        # ---- 1. cache lookup -------------------------------------------
+        records = {}
+        stats = {}
+        todo = []
+        for path in media_files:
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            stats[path] = st
+            data = (self.extraction_cache.get_file_data_stat(path, st, CACHE_VERSION)
+                    if self.extraction_cache else None)
+            if data:
+                records[path] = data
+                self.cache_hits += 1
+            else:
+                todo.append(path)
+        self.cache_misses = len(todo)
+        done = len(records)
+        self._progress(done, total)
+        t_scan = time.time()
+
+        # ---- 2. batched metadata extraction ------------------------------
+        if todo:
+            print(f"Reading metadata for {len(todo)} files "
+                  f"({'exiftool' if EXIFTOOL else 'Pillow/ffprobe fallback'})...")
+
+            def on_progress(n):
+                nonlocal done
+                done += n
+                self._progress(done, total)
+                print(f"  Progress: {done}/{total}", end='\r')
+
+            fresh = extract_metadata(todo, workers=self.workers, progress=on_progress)
+            print()
+            for path, rec in fresh.items():
+                rec['v'] = CACHE_VERSION
+                rec['folder'] = str(path.parent)
+                rec['photo_path'] = str(path)
+                if rec.get('date'):
+                    rec['month'] = datetime.fromisoformat(rec['date']).strftime('%B %Y')
+                records[path] = rec
+        t_meta = time.time()
+
+        # ---- 3. infer GPS for un-geotagged media from nearby-in-time items
+        inferred = self._infer_missing_gps(records)
+
+        # ---- 4. cluster all geotagged items -----------------------------
+        located = [p for p, r in records.items() if r.get('lat') is not None]
+        located += [p for p in inferred if p not in records or records[p].get('lat') is None]
+        coords = [inferred[p] if p in inferred else (records[p]['lat'], records[p]['lon'])
+                  for p in located]
+        labels, self.clusters = cluster_points(coords, self.cluster_radius_km)
+
+        # ---- 5. group by month / cluster --------------------------------
         location_data = defaultdict(
             lambda: defaultdict(
-                lambda: {'folders': set(), 'coords': [], 'photos': [], 'dates': []}
+                lambda: {'folders': set(), 'coords': [], 'photos': [], 'dates': [],
+                         'media_types': []}
             )
         )
-        
-        processed = 0
-        with_location = 0
-        skipped = 0
-        
-        for idx, file_path in enumerate(media_files, 1):
-            if idx % 100 == 0 or idx == len(media_files):
-                print(f"Progress: {idx}/{len(media_files)} files | Found: {with_location} locations", end='\r')
-            
-            # Update progress callback every 10 files
-            if self.progress_callback and (idx % 10 == 0 or idx == len(media_files)):
-                self.progress_callback(idx, len(media_files))
-            
-            try:
-                result = self._process_single_file(file_path)
-                if result:
-                    month, cluster_id, lat, lon, folder, photo_path, date_obj = result
-                    location_data[month][cluster_id]['folders'].add(folder)
-                    location_data[month][cluster_id]['coords'].append((lat, lon))
-                    location_data[month][cluster_id]['photos'].append(photo_path)
-                    location_data[month][cluster_id]['dates'].append(date_obj)
-                    with_location += 1
-                    processed += 1
-                else:
-                    skipped += 1
-                    processed += 1
-            except Exception as e:
-                skipped += 1
-                if idx <= 5:  # Print first few errors for debugging
-                    print(f"\nError processing {file_path.name}: {e}")
+        for path, (lat, lon), cid in zip(located, coords, labels):
+            rec = records[path]
+            if not rec.get('date'):  # only if even stat() failed; month is required downstream
                 continue
-        
-        # Save cache if enabled
+            date_obj = datetime.fromisoformat(rec['date'])
+            entry = location_data[date_obj.strftime('%B %Y')][cid]
+            entry['folders'].add(str(path.parent))
+            entry['coords'].append((lat, lon))
+            entry['photos'].append(str(path))
+            entry['dates'].append(date_obj)
+            entry['media_types'].append(rec.get('media_type', 'photo'))
+            rec['cluster_id'] = cid  # web app reads this from the cache
+
+        # ---- 6. persist cache --------------------------------------------
         if self.extraction_cache:
+            for path, rec in records.items():
+                if path in stats:
+                    self.extraction_cache.set_file_data_stat(path, stats[path], rec)
             self.extraction_cache.save()
-        
-        print(f"\n\n{'-' * 60}")
-        print(f"Total files found: {len(media_files)}")
-        print(f"Processed: {processed} files")
-        print(f"Files with location: {with_location}")
-        print(f"Skipped (no EXIF): {skipped}")
-        if self.use_cache:
-            print(f"Cache hits: {self.cache_hits} | Cache misses: {self.cache_misses}")
-            cache_ratio = (self.cache_hits / (self.cache_hits + self.cache_misses) * 100) if (self.cache_hits + self.cache_misses) > 0 else 0
-            print(f"Cache hit rate: {cache_ratio:.1f}%")
-        print(f"Total clusters created: {len(self.clusters)}")
-        print(f"{'-' * 60}\n")
-        
+
+        self._print_summary(total, records, inferred, t0, t_scan, t_meta)
         return location_data
-    
-    def _process_single_file(self, file_path):
-        """Process a single file and extract location data.
-        
-        Returns:
-            Tuple of (month, cluster_id, lat, lon, folder, photo_path, date_obj) or None
-        """
-        # Check file cache first
-        if self.extraction_cache:
-            cached_data = self.extraction_cache.get_file_data(file_path)
-            if cached_data:
-                self.cache_hits += 1
-                lat, lon = cached_data['lat'], cached_data['lon']
-                cluster_id = cached_data.get('cluster_id')
-                
-                # If no cluster_id in cache, assign one
-                if not cluster_id:
-                    cluster_id = self._find_or_create_cluster(lat, lon)
-                    # Update cache with cluster_id
-                    cached_data['cluster_id'] = cluster_id
-                    if self.extraction_cache:
-                        self.extraction_cache.set_file_data(file_path, cached_data)
-                
-                date_obj = datetime.fromisoformat(cached_data['date']) if cached_data.get('date') else None
-                return (
-                    cached_data['month'],
-                    cluster_id,
-                    lat, lon,
-                    cached_data['folder'],
-                    cached_data['photo_path'],
-                    date_obj
-                )
-        
-        self.cache_misses += 1
-        
-        # Check if this is a video file
-        is_video = VIDEO_SUPPORT and is_video_file(file_path)
-        
-        lat = None
-        lon = None
-        date_obj = None
-        
-        if is_video:
-            # Extract metadata from video
-            lat, lon = get_video_gps(file_path)
-            if lat and lon:
-                date_str = get_video_date(file_path)
-                if date_str:
-                    try:
-                        # Parse ISO format date
-                        date_obj = datetime.fromisoformat(date_str)
-                    except ValueError:
-                        pass
-        else:
-            # Extract metadata from photo
-            exif_data = get_exif_data(file_path)
-            if not exif_data:
-                return None
-            
-            # Get GPS coordinates
-            gps_info = get_gps_info(exif_data)
-            lat, lon = get_lat_lon(gps_info)
-            
-            if lat and lon:
-                # Get date
-                date_obj = get_date_from_exif(exif_data)
-                if not date_obj:
-                    date_obj = get_date_from_filename(file_path.name)
-        
-        # If no GPS coordinates found, skip this file
-        if not lat or not lon:
-            return None
-        
-        # If no date found, use file modification time as last resort
-        if not date_obj:
-            date_obj = datetime.fromtimestamp(file_path.stat().st_mtime)
-        
-        # Find or create cluster for this coordinate
-        cluster_id = self._find_or_create_cluster(lat, lon)
-        
-        month = date_obj.strftime('%B %Y')
-        folder = str(file_path.parent)
-        photo_path = str(file_path)
-        
-        # Determine media type
-        media_type = 'video' if is_video else 'photo'
-        
-        # Cache the result for next time
-        if self.extraction_cache:
-            self.extraction_cache.set_file_data(file_path, {
-                'month': month,
-                'cluster_id': cluster_id,
-                'lat': lat,
-                'lon': lon,
-                'folder': folder,
-                'photo_path': photo_path,
-                'date': date_obj.isoformat() if date_obj else None,
-                'media_type': media_type
-            })
-        
-        return (month, cluster_id, lat, lon, folder, photo_path, date_obj)
-    
-    def _haversine_distance(self, lat1, lon1, lat2, lon2):
-        """Calculate distance between two points in kilometers using Haversine formula."""
-        # Earth radius in kilometers
-        R = 6371.0
-        
-        # Convert to radians
-        lat1_rad = math.radians(lat1)
-        lon1_rad = math.radians(lon1)
-        lat2_rad = math.radians(lat2)
-        lon2_rad = math.radians(lon2)
-        
-        # Haversine formula
-        dlat = lat2_rad - lat1_rad
-        dlon = lon2_rad - lon1_rad
-        a = math.sin(dlat / 2)**2 + math.cos(lat1_rad) * math.cos(lat2_rad) * math.sin(dlon / 2)**2
-        c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
-        distance = R * c
-        
-        return distance
-    
-    def _find_or_create_cluster(self, lat, lon):
-        """Find existing cluster within radius or create new one.
-        
-        Args:
-            lat: Latitude
-            lon: Longitude
-            
-        Returns:
-            Cluster ID (string)
-        """
-        # Check if coordinate falls within existing cluster
-        for cluster in self.clusters:
-            cluster_lat, cluster_lon = cluster['center']
-            distance = self._haversine_distance(lat, lon, cluster_lat, cluster_lon)
-            
-            if distance <= self.cluster_radius_km:
-                # Add to existing cluster and update center (weighted average)
-                cluster['coords'].append((lat, lon))
-                cluster['count'] += 1
-                
-                # Recalculate center as average of all coordinates
-                avg_lat = sum(c[0] for c in cluster['coords']) / len(cluster['coords'])
-                avg_lon = sum(c[1] for c in cluster['coords']) / len(cluster['coords'])
-                cluster['center'] = (avg_lat, avg_lon)
-                
-                return cluster['id']
-        
-        # No existing cluster found - create new one
-        cluster_id = f"cluster_{len(self.clusters)}"
-        self.clusters.append({
-            'id': cluster_id,
-            'center': (lat, lon),
-            'coords': [(lat, lon)],
-            'count': 1
-        })
-        
-        return cluster_id
+
+    # ------------------------------------------------------------------
+    def _infer_missing_gps(self, records):
+        """Borrow GPS from the closest-in-time geotagged item (within N minutes)."""
+        if not self.infer_gps_minutes:
+            return {}
+        anchors = sorted(
+            (datetime.fromisoformat(r['date']), r['lat'], r['lon'])
+            for r in records.values()
+            if r.get('lat') is not None and r.get('date')
+            and r.get('date_source') in _RELIABLE_DATE_SOURCES
+        )
+        if not anchors:
+            return {}
+        times = [a[0] for a in anchors]
+        window = timedelta(minutes=self.infer_gps_minutes)
+        inferred = {}
+        for path, rec in records.items():
+            if rec.get('lat') is not None or not rec.get('date'):
+                continue
+            if rec.get('date_source') not in _RELIABLE_DATE_SOURCES:
+                continue
+            dt = datetime.fromisoformat(rec['date'])
+            i = bisect.bisect_left(times, dt)
+            candidates = [anchors[j] for j in (i - 1, i) if 0 <= j < len(anchors)]
+            candidates = [c for c in candidates if abs(c[0] - dt) <= window]
+            if not candidates:
+                continue
+            if len(candidates) == 2:
+                before, after = candidates
+                # Only trust it if the photos around it agree (not mid-transit).
+                if haversine_km(before[1], before[2], after[1], after[2]) > self.cluster_radius_km:
+                    continue
+            best = min(candidates, key=lambda c: abs(c[0] - dt))
+            inferred[path] = (best[1], best[2])
+        return inferred
+
+    # ------------------------------------------------------------------
+    def _progress(self, scanned, total):
+        if self.progress_callback:
+            self.progress_callback(scanned, total)
+
+    def _print_summary(self, total, records, inferred, t0, t_scan, t_meta):
+        with_gps = sum(1 for r in records.values() if r.get('lat') is not None)
+        gps_src = Counter(r.get('gps_source') for r in records.values() if r.get('lat') is not None)
+        date_src = Counter(r.get('date_source') for r in records.values())
+        self.stats = {
+            'total_files': total, 'with_gps': with_gps, 'inferred_gps': len(inferred),
+            'no_location': total - with_gps - len(inferred), 'clusters': len(self.clusters),
+            'cache_hits': self.cache_hits, 'cache_misses': self.cache_misses,
+            'seconds': round(time.time() - t0, 2),
+        }
+        print('-' * 60)
+        print(f"Total files found:     {total}")
+        print(f"With GPS:              {with_gps}  {dict(gps_src)}")
+        print(f"GPS inferred by time:  {len(inferred)}")
+        print(f"No location:           {self.stats['no_location']}")
+        print(f"Date sources:          {dict(date_src.most_common())}")
+        if self.use_cache:
+            print(f"Cache hits: {self.cache_hits} | misses: {self.cache_misses}")
+        print(f"Clusters:              {len(self.clusters)}")
+        print(f"Time: scan+cache {t_scan - t0:.1f}s | metadata {t_meta - t_scan:.1f}s | "
+              f"total {time.time() - t0:.1f}s")
+        print('-' * 60)

@@ -1,5 +1,6 @@
 """File system operations and media file scanning."""
 
+import os
 from pathlib import Path
 
 
@@ -19,28 +20,59 @@ VIDEO_EXTENSIONS = {
 SUPPORTED_EXTENSIONS = PHOTO_EXTENSIONS | VIDEO_EXTENSIONS
 
 
+def _is_junk(name):
+    """macOS AppleDouble (._*), hidden files and other non-media clutter."""
+    return name.startswith('.') or name.startswith('~')
+
+
+def _walk(root, out, seen_dirs):
+    """Iterative scandir walk (much faster than rglob + per-file stat)."""
+    stack = [root]
+    while stack:
+        current = stack.pop()
+        try:
+            real = os.path.realpath(current)
+            if real in seen_dirs:  # guard against symlink loops / duplicate roots
+                continue
+            seen_dirs.add(real)
+            with os.scandir(current) as it:
+                for entry in it:
+                    name = entry.name
+                    if _is_junk(name):
+                        continue
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if not name.endswith(('.photoslibrary', '.app')):
+                                stack.append(entry.path)
+                        elif entry.is_file() and os.path.splitext(name)[1].lower() in SUPPORTED_EXTENSIONS:
+                            out.append(Path(entry.path))
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+
+
 def collect_media_files(folder_paths):
     """Collect all media files from given folder paths.
-    
+
+    Skips macOS ``._*`` resource-fork files (thousands of them on exFAT
+    drives), hidden files/folders and duplicates when roots overlap.
+
     Args:
         folder_paths: Single path string or list of path strings
-        
+
     Returns:
-        List of Path objects for media files
+        Sorted list of unique Path objects for media files
     """
-    # Handle single path or multiple paths
-    if isinstance(folder_paths, str):
+    if isinstance(folder_paths, (str, Path)):
         folder_paths = [folder_paths]
-    
+
     media_files = []
+    seen_dirs = set()
     for folder_path in folder_paths:
-        files = list(Path(folder_path).rglob('*'))
-        media_files.extend([
-            f for f in files 
-            if f.suffix.lower() in SUPPORTED_EXTENSIONS and f.is_file()
-        ])
-    
-    return media_files
+        _walk(str(folder_path), media_files, seen_dirs)
+
+    return sorted(set(media_files))
 
 
 def validate_paths(folder_paths):

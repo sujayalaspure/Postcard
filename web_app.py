@@ -177,40 +177,14 @@ def run_extraction(paths):
         # Load existing unified data or create new
         unified_data = load_unified_data()
         
-        # Merge new location data with existing
-        for month, clusters in location_data.items():
-            for cluster_id, data in clusters.items():
-                # Calculate average coordinates for this cluster
-                coords = data['coords']
-                avg_lat = sum(c[0] for c in coords) / len(coords)
-                avg_lon = sum(c[1] for c in coords) / len(coords)
-                
-                # Check if this cluster already exists
-                existing_cluster = None
-                for loc in unified_data['locations']:
-                    if (loc.get('month') == month and 
-                        abs(loc.get('latitude', 0) - avg_lat) < 0.01 and
-                        abs(loc.get('longitude', 0) - avg_lon) < 0.01):
-                        existing_cluster = loc
-                        break
-                
-                if existing_cluster:
-                    # Merge with existing cluster
-                    existing_photos = set(existing_cluster.get('photos', []))
-                    for photo in data['photos']:
-                        if photo not in existing_photos:
-                            existing_cluster['photos'].append(photo)
-                            existing_photos.add(photo)
-                else:
-                    # Add new cluster
-                    unified_data['locations'].append({
-                        'month': month,
-                        'cluster_id': cluster_id,
-                        'latitude': avg_lat,
-                        'longitude': avg_lon,
-                        'photos': data['photos']
-                    })
-        
+        # Replace everything under the scanned folders with the fresh results
+        from lib.merge import merge_extraction
+        from lib.cache import ExtractionCache
+        from lib.extractor import DEFAULT_CACHE_FILE
+        file_cache = ExtractionCache(str(DEFAULT_CACHE_FILE)).cache.get('files', {})
+        merge_stats = merge_extraction(unified_data, location_data, paths, file_cache)
+        print(f"Merged extraction results: {merge_stats}")
+
         # Update metadata
         unified_data['metadata']['total_locations'] = len(unified_data['locations'])
         
@@ -337,6 +311,13 @@ def get_locations():
             return jsonify({'error': 'Failed to load location data'}), 500
     
     photo_cache = data.get('cache', {})
+    # Cache entries are keyed by a hash; index their data by photo path.
+    cache_by_path = {}
+    for entry in photo_cache.values():
+        entry_data = entry.get('data', entry)
+        path = entry.get('path') or entry_data.get('photo_path')
+        if path:
+            cache_by_path[path] = entry_data
     locations = []
     months = set()
     
@@ -351,8 +332,8 @@ def get_locations():
             enriched_photos = []
             for photo_path in photos:
                 photo_data = {'path': photo_path}
-                if photo_path in photo_cache:
-                    cached = photo_cache[photo_path]
+                if photo_path in cache_by_path:
+                    cached = cache_by_path[photo_path]
                     photo_data['cluster_id'] = cached.get('cluster_id')
                     photo_data['lat'] = cached.get('lat')
                     photo_data['lon'] = cached.get('lon')

@@ -11,6 +11,8 @@ lib/
 ├── video_handler.py    # Video metadata extraction (requires ffmpeg/exiftool)
 ├── geocoding.py        # Reverse geocoding and location normalization
 ├── file_scanner.py     # File system operations for media files
+├── metadata.py         # Batched exiftool reader (+ Pillow/ffprobe fallback), DJI SRT, date/GPS validation
+├── clustering.py       # Deterministic density-seeded clustering
 ├── extractor.py        # Main extraction logic and LocationExtractor class
 ├── cache.py            # Caching system for faster re-processing
 └── csv_writer.py       # CSV output writing and summary printing
@@ -22,6 +24,26 @@ lib/
 - **Video Support**: Extract GPS and timestamps from MP4, MOV, M4V, AVI, MKV, and more (requires ffmpeg/exiftool)
 - **Smart Caching**: Cache metadata for faster subsequent processing
 - **Location Clustering**: Automatically group nearby locations (configurable radius)
+
+## How extraction works (v2)
+
+1. **Scan** with `os.scandir`, skipping macOS `._*` files, hidden files/folders and duplicates.
+2. **Cache**: files whose path/size/mtime match a cached entry with the current `CACHE_VERSION`
+   are not re-read. Files *without* GPS are cached too, so they are not re-read on every run.
+3. **Read metadata** for the remaining files with `exiftool` in batches (4 parallel processes,
+   which suits USB hard drives). Photos use `-fast2`; videos are read in full, because `-fast2` drops video GPS.
+4. **Capture time** (always local wall-clock time):
+   - photos: `DateTimeOriginal` > `CreateDate` > filename > `ModifyDate` > file mtime
+   - videos: `CreationDate` (has a tz offset) > DJI `.SRT` > filename with time > `CreateDate` (UTC, converted to local) > mtime
+5. **GPS**: `Composite` (signed) > XMP > EXIF + ref. Rejects NaN, out-of-range values and (0, 0).
+   DJI drone videos get GPS from their `.SRT` sidecar.
+6. **Inference**: media with no GPS but a reliable timestamp take the location of the closest-in-time
+   geotagged item within 30 min, but only if the items before and after it agree (so it isn't mid-drive).
+   Set `infer_gps_minutes=0` to disable.
+7. **Clustering** (`clustering.py`): order-independent, so the same input always gives the same
+   clusters. Ids look like `cluster_14.09_74.49` and stay stable between runs.
+
+Options: `LocationExtractor(cluster_radius_km=10, infer_gps_minutes=30, workers=4, use_cache=True)`.
 
 ## Modules
 
