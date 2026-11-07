@@ -13,20 +13,24 @@ echo -e "${BLUE}   Travel Location Extractor Web App   ${NC}"
 echo -e "${BLUE}========================================${NC}"
 echo ""
 
-# Check if virtual environment exists
-if [ -d "location" ]; then
-    VENV_PATH="location"
-    echo -e "${GREEN}✓${NC} Found virtual environment: ${VENV_PATH}"
-elif [ -d "venv" ]; then
-    VENV_PATH="venv"
+# Run from this script's folder (python_code/) so relative paths work
+cd "$(dirname "$0")"
+
+# Find a virtual environment here or at the repository root
+VENV_PATH=""
+for candidate in location venv ../location ../venv; do
+    if [ -f "${candidate}/bin/activate" ]; then
+        VENV_PATH="${candidate}"
+        break
+    fi
+done
+
+if [ -n "${VENV_PATH}" ]; then
     echo -e "${GREEN}✓${NC} Found virtual environment: ${VENV_PATH}"
 else
     echo -e "${RED}✗${NC} No virtual environment found!"
     echo ""
-    echo "Please create a virtual environment first:"
-    echo "  python3 -m venv venv"
-    echo ""
-    echo "Or run the setup script:"
+    echo "Please create one first by running:"
     echo "  ./setup.sh"
     echo ""
     exit 1
@@ -85,7 +89,7 @@ if [ $VIDEO_TOOLS_MISSING -eq 1 ]; then
     echo -e "${YELLOW}Note:${NC} To extract GPS data from videos, install:"
     echo "  ${GREEN}brew install ffmpeg exiftool${NC}"
     echo ""
-    echo "See Doc/VIDEO_EXTRACTION_SETUP.md for details"
+    echo "See docs/VIDEO_EXTRACTION_SETUP.md for details"
 else
     echo -e "${GREEN}✓${NC} Video support tools available (ffmpeg + exiftool)"
 fi

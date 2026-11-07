@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
-Visualize travel locations on an interactive map with clusters and radius circles.
-Reads from travel_locations.csv and creates an interactive HTML map.
+Build an interactive folium map of travel locations (clusters + radius circles).
+
+Used by the web app (create_map) and by cli/visualize_map.py (parse_csv + create_map).
 """
 
 import csv
@@ -224,41 +225,3 @@ def create_map(locations, output_file='travel_map.html', radius_km=50):
     print(f"{'='*60}\n")
     print("Open the HTML file in your browser to view the interactive map!")
     print(f"You can zoom, pan, and click markers for details.\n")
-
-
-def main():
-    """Main function."""
-    print("="*60)
-    print("Travel Map Visualizer")
-    print("="*60)
-    
-    # Find CSV file
-    script_dir = Path(__file__).parent
-    csv_file = script_dir / 'travel_locations.csv'
-    
-    if not csv_file.exists():
-        print(f"\nError: CSV file not found: {csv_file}")
-        print("Please run extract_travel_locations.py first to generate the CSV.\n")
-        return
-    
-    # Ask for radius
-    radius_input = input("\nEnter cluster radius in km (default: 50): ").strip()
-    radius_km = 50
-    if radius_input:
-        try:
-            radius_km = float(radius_input)
-        except ValueError:
-            print("Invalid input, using default 50km")
-    
-    # Parse CSV
-    print(f"\nReading locations from: {csv_file}")
-    locations = parse_csv(csv_file)
-    print(f"Found {len(locations)} location entries")
-    
-    # Create map
-    output_file = script_dir / 'travel_map.html'
-    create_map(locations, str(output_file), radius_km)
-
-
-if __name__ == "__main__":
-    main()

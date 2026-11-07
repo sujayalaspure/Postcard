@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 # Add lib to path
-sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from lib.video_handler import (
     is_video_file, 

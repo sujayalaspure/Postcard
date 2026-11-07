@@ -8,7 +8,8 @@ from pathlib import Path
 
 from .cache import ExtractionCache
 from .clustering import cluster_points, haversine_km
-from .file_scanner import collect_media_files
+from .file_scanner import collect_media_files, validate_paths
+from .paths import EXTRACTION_CACHE_FILE
 from .metadata import extract_metadata, EXIFTOOL, FFPROBE
 
 # Bump when extraction logic changes so stale cached results are re-read.
@@ -16,7 +17,10 @@ from .metadata import extract_metadata, EXIFTOOL, FFPROBE
 #      GPS validation, negative results cached.
 CACHE_VERSION = 2
 
-DEFAULT_CACHE_FILE = Path(__file__).resolve().parent.parent / '.extraction_cache.json'
+DEFAULT_CACHE_FILE = EXTRACTION_CACHE_FILE
+
+# Flush newly read metadata to the cache file every N files during a run.
+SAVE_EVERY = 500
 
 # Date sources reliable enough to borrow GPS from a nearby-in-time photo.
 _RELIABLE_DATE_SOURCES = {
@@ -45,7 +49,7 @@ class LocationExtractor:
             geolocator: unused (kept for API compatibility)
             progress_callback: optional callback(scanned, total)
             use_cache: use the on-disk metadata cache
-            cache_file: cache path (default: .extraction_cache.json in project root)
+            cache_file: cache path (default: data/.extraction_cache.json)
             cluster_radius_km: max distance from a photo to its cluster center
             infer_gps_minutes: give un-geotagged media the location of the
                 closest-in-time geotagged item if within this many minutes
@@ -117,15 +121,29 @@ class LocationExtractor:
                 self._progress(done, total)
                 print(f"  Progress: {done}/{total}", end='\r')
 
-            fresh = extract_metadata(todo, workers=self.workers, progress=on_progress)
+            unsaved = 0
+
+            def on_records(batch):
+                """Store each finished batch; flush the cache to disk every
+                SAVE_EVERY files so an interrupted run keeps what it read."""
+                nonlocal unsaved
+                for path, rec in batch.items():
+                    rec['v'] = CACHE_VERSION
+                    rec['folder'] = str(path.parent)
+                    rec['photo_path'] = str(path)
+                    if rec.get('date'):
+                        rec['month'] = datetime.fromisoformat(rec['date']).strftime('%B %Y')
+                    records[path] = rec
+                    if self.extraction_cache and path in stats:
+                        self.extraction_cache.set_file_data_stat(path, stats[path], rec)
+                unsaved += len(batch)
+                if self.extraction_cache and unsaved >= SAVE_EVERY:
+                    self.extraction_cache.save()
+                    unsaved = 0
+
+            extract_metadata(todo, workers=self.workers, progress=on_progress,
+                             on_records=on_records)
             print()
-            for path, rec in fresh.items():
-                rec['v'] = CACHE_VERSION
-                rec['folder'] = str(path.parent)
-                rec['photo_path'] = str(path)
-                if rec.get('date'):
-                    rec['month'] = datetime.fromisoformat(rec['date']).strftime('%B %Y')
-                records[path] = rec
         t_meta = time.time()
 
         # ---- 3. infer GPS for un-geotagged media from nearby-in-time items
@@ -231,3 +249,20 @@ class LocationExtractor:
         print(f"Time: scan+cache {t_scan - t0:.1f}s | metadata {t_meta - t_scan:.1f}s | "
               f"total {time.time() - t0:.1f}s")
         print('-' * 60)
+
+
+def process_media_files(folder_paths, progress_callback=None):
+    """Validate folder paths and extract location data from all media in them.
+
+    Args:
+        folder_paths: single path string or list of path strings
+        progress_callback: optional callback(scanned, total)
+
+    Returns:
+        LocationExtractor.process_files() result ({} if no valid paths)
+    """
+    validated_paths = validate_paths(folder_paths)
+    if not validated_paths:
+        print("Error: No valid paths provided")
+        return {}
+    return LocationExtractor(progress_callback=progress_callback).process_files(validated_paths)

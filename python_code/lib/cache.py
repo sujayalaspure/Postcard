@@ -9,8 +9,11 @@ from datetime import datetime
 class ExtractionCache:
     """Cache for file EXIF data and geocoding results."""
     
-    def __init__(self, cache_file='.extraction_cache.json'):
-        """Initialize cache with file path."""
+    def __init__(self, cache_file=None):
+        """Initialize cache with file path (default: data/.extraction_cache.json)."""
+        if cache_file is None:
+            from .paths import EXTRACTION_CACHE_FILE
+            cache_file = EXTRACTION_CACHE_FILE
         self.cache_file = Path(cache_file)
         self.cache = self._load_cache()
         self.modified = False

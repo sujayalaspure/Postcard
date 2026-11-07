@@ -303,7 +303,7 @@ def _chunks(seq, n):
         yield seq[i:i + n]
 
 
-def extract_metadata(paths, workers=None, chunk_size=40, progress=None):
+def extract_metadata(paths, workers=None, chunk_size=40, progress=None, on_records=None):
     """Extract metadata for many files at once.
 
     Args:
@@ -312,6 +312,8 @@ def extract_metadata(paths, workers=None, chunk_size=40, progress=None):
             spot for USB hard drives; more workers cause seek thrashing)
         chunk_size: files per exiftool invocation
         progress: optional callback(n_done_in_this_call)
+        on_records: optional callback({Path: record}) for each finished batch,
+            so callers can save progress incrementally
 
     Returns:
         dict {Path: record}
@@ -332,11 +334,15 @@ def extract_metadata(paths, workers=None, chunk_size=40, progress=None):
             for fut in as_completed(futures):
                 chunk = futures[fut]
                 tag_map = fut.result()
+                batch = {}
                 for p in chunk:
                     tags = tag_map.get(str(p))
                     if tags is None:  # exiftool chokes on odd paths: retry on its own
                         tags = _run_exiftool([p], p.suffix.lower() not in VIDEO_EXTENSIONS).get(str(p), {})
-                    results[p] = build_record(p, tags)
+                    batch[p] = build_record(p, tags)
+                results.update(batch)
+                if on_records:
+                    on_records(batch)
                 if progress:
                     progress(len(chunk))
         return results
@@ -350,6 +356,8 @@ def extract_metadata(paths, workers=None, chunk_size=40, progress=None):
                 results[p] = fut.result()
             except Exception:
                 results[p] = build_record(p, {})
+            if on_records:
+                on_records({p: results[p]})
             if progress:
                 progress(1)
     return results

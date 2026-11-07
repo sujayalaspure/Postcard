@@ -7,19 +7,19 @@ Your Travel Location Extractor is now configured to build as a native macOS appl
 Run the build script:
 
 ```bash
-./build_app.sh
+./macos/build_app.sh
 ```
 
 Or manually:
 
 ```bash
 source location/bin/activate
-python setup.py py2app
+python macos/setup.py py2app --bdist-base macos/build --dist-dir macos/dist
 ```
 
 ## What Gets Created
 
-- **`dist/Travel Location Extractor.app`** - Your standalone macOS application
+- **`macos/dist/Travel Location Extractor.app`** - Your standalone macOS application
 
 ## Installation
 
@@ -27,11 +27,11 @@ After building, you can:
 
 1. **Run directly:**
    ```bash
-   open "dist/Travel Location Extractor.app"
+   open "macos/dist/Travel Location Extractor.app"
    ```
 
 2. **Install to Applications:**
-   - Open Finder → Navigate to `dist/` folder
+   - Open Finder → Navigate to `python_code/macos/dist/`
    - Drag `Travel Location Extractor.app` to `/Applications`
 
 3. **Launch from Applications folder**
@@ -89,7 +89,7 @@ If app crashes on launch:
 To distribute the app, you'll need to code sign it:
 
 ```bash
-codesign --deep --force --sign - "dist/Travel Location Extractor.app"
+codesign --deep --force --sign - "macos/dist/Travel Location Extractor.app"
 ```
 
 For App Store or wider distribution, use a Developer ID certificate.
@@ -97,7 +97,7 @@ For App Store or wider distribution, use a Developer ID certificate.
 ## Development Workflow
 
 1. Make changes to your Python code
-2. Run `./build_app.sh` to rebuild
+2. Run `./macos/build_app.sh` to rebuild
 3. Test the new app
 4. Repeat
 
@@ -106,21 +106,21 @@ For App Store or wider distribution, use a Developer ID certificate.
 ### Add an Icon
 
 1. Create a `.icns` file (512x512 icon)
-2. Update `setup.py`:
+2. Update `macos/setup.py`:
    ```python
    'iconfile': 'icon.icns'
    ```
 
 ### Change App Name
 
-Edit `setup.py`:
+Edit `macos/setup.py`:
 ```python
 'CFBundleDisplayName': 'Your App Name',
 ```
 
 ### Adjust Permissions
 
-For camera/location access, add to `plist` in `setup.py`:
+For camera/location access, add to `plist` in `macos/setup.py`:
 ```python
 'NSPhotoLibraryUsageDescription': 'Access photos to extract location data',
 'NSLocationWhenInUseUsageDescription': 'Show your locations on map',

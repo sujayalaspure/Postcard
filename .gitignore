@@ -30,3 +30,6 @@ dist/
 # OS
 .DS_Store
 Thumbs.db
+
+# Atomic-save temp file
+.extraction_cache.json.tmp

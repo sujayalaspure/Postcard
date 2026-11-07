@@ -198,13 +198,13 @@ The `location_data` returned by `process_files()` is a nested dictionary:
 
 ```bash
 # View cache statistics
-./manage_cache.py stats
+python cli/manage_cache.py stats
 
 # Clear all cache
-./manage_cache.py clear
+python cli/manage_cache.py clear
 
 # Clean entries older than 30 days
-./manage_cache.py clean --days 30
+python cli/manage_cache.py clean --days 30
 ```
 
 ### Disabling Cache

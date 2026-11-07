@@ -5,8 +5,9 @@ import sys
 from pathlib import Path
 import argparse
 
-sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lib.cache import ExtractionCache
+from lib.paths import EXTRACTION_CACHE_FILE
 
 
 def main():
@@ -15,7 +16,7 @@ def main():
                        help='Action to perform')
     parser.add_argument('--days', type=int, default=30,
                        help='Days for clean action (default: 30)')
-    parser.add_argument('--cache-file', default='.extraction_cache.json',
+    parser.add_argument('--cache-file', default=str(EXTRACTION_CACHE_FILE),
                        help='Cache file path')
     
     args = parser.parse_args()

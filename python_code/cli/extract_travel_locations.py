@@ -5,6 +5,10 @@ Groups locations by city and month.
 """
 
 import sys
+from pathlib import Path
+
+# Allow running as a script (python cli/x.py) as well as a module (python -m cli.x)
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 try:
     from geopy.geocoders import Nominatim
@@ -22,9 +26,9 @@ except ImportError:
     sys.exit(1)
 
 try:
-    from lib.extractor import LocationExtractor
+    from lib.extractor import process_media_files
+    from lib.paths import LOCATIONS_CSV_FILE
     from lib.csv_writer import write_location_csv, print_summary
-    from lib.file_scanner import validate_paths
 except ImportError as e:
     print("\n" + "="*60)
     print("ERROR: Unable to import required modules")
@@ -97,32 +101,6 @@ def test_file(file_path):
         print(f"✗ Error: {e}")
 
 
-def process_media_files(folder_paths, progress_callback=None):
-    """Main entry point for processing media files.
-    
-    Args:
-        folder_paths: Single path string or list of path strings
-        progress_callback: Optional callback function(scanned, total)
-        
-    Returns:
-        Dictionary of location data organized by month and location
-    """
-    # Validate paths first
-    validated_paths = validate_paths(folder_paths)
-    if not validated_paths:
-        print("Error: No valid paths provided")
-        return {}
-    
-    # Initialize geolocator
-    geolocator = Nominatim(user_agent="travel-location-extractor")
-    
-    # Create extractor and process files
-    extractor = LocationExtractor(geolocator, progress_callback)
-    location_data = extractor.process_files(validated_paths)
-    
-    return location_data
-
-
 def main():
     """Main function."""
     print("=" * 60)
@@ -156,7 +134,7 @@ def main():
     print_summary(location_data)
     
     # Write CSV
-    output_file = 'travel_locations.csv'
+    output_file = LOCATIONS_CSV_FILE
     csv_path = write_location_csv(location_data, output_file)
     
     print(f"Created: {csv_path}")

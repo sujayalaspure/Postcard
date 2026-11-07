@@ -5,6 +5,8 @@ echo "Setting up Travel Location Extractor"
 echo "======================================"
 echo ""
 
+cd "$(dirname "$0")"
+
 # Create virtual environment if it doesn't exist
 if [ ! -d "venv" ]; then
     echo "Creating virtual environment..."
@@ -20,7 +22,7 @@ source venv/bin/activate
 
 echo "Installing required packages..."
 pip install --upgrade pip
-pip install Pillow geopy
+pip install flask pillow pillow-heif geopy folium numpy
 
 echo ""
 echo "======================================"
@@ -29,8 +31,8 @@ echo "======================================"
 echo ""
 echo "To run the script:"
 echo "  source venv/bin/activate"
-echo "  python extract_travel_locations.py"
+echo "  python cli/extract_travel_locations.py"
 echo ""
-echo "Or use the run script:"
+echo "Or start the web app:"
 echo "  ./run.sh"
 echo ""

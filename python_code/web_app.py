@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Web interface for Travel Location Extractor and Map Visualizer.
-Run this script and open http://localhost:5000 in your browser.
+Run this script (or ./run.sh) and open http://localhost:5001 in your browser.
 """
 
 try:
@@ -22,18 +22,15 @@ import threading
 from pathlib import Path
 import json
 
-# Determine the base directory for templates
-if getattr(sys, 'frozen', False):
-    # Running in a py2app bundle
-    BASE_DIR = Path(os.getcwd())
-else:
-    # Running normally
-    BASE_DIR = Path(__file__).parent
+from lib.paths import (
+    TEMPLATES_DIR, STATIC_DIR, TRAVEL_DATA_FILE, EXTRACTION_CACHE_FILE,
+    TRAVEL_MAP_FILE, FILTERED_MAP_FILE, LOCATIONS_CSV_FILE,
+)
 
 # Initialize Flask with explicit template and static paths
 app = Flask(__name__,
-            template_folder=str(BASE_DIR / 'templates'),
-            static_folder=str(BASE_DIR / 'static') if (BASE_DIR / 'static').exists() else None)
+            template_folder=str(TEMPLATES_DIR),
+            static_folder=str(STATIC_DIR) if STATIC_DIR.exists() else None)
 
 # Global variable to track processing status
 processing_status = {
@@ -52,7 +49,7 @@ processing_status = {
 
 def get_unified_data_path():
     """Get path to unified data storage file."""
-    return Path(__file__).parent / 'travel_data.json'
+    return TRAVEL_DATA_FILE
 
 
 def load_unified_data():
@@ -158,8 +155,7 @@ def run_extraction(paths):
         processing_status['progress'] = 'Starting extraction...'
         
         # Import the extraction functions
-        sys.path.insert(0, str(Path(__file__).parent))
-        from extract_travel_locations import process_media_files
+        from lib.extractor import process_media_files
         
         update_progress('📂 Scanning folders and reading files')
         
@@ -180,8 +176,7 @@ def run_extraction(paths):
         # Replace everything under the scanned folders with the fresh results
         from lib.merge import merge_extraction
         from lib.cache import ExtractionCache
-        from lib.extractor import DEFAULT_CACHE_FILE
-        file_cache = ExtractionCache(str(DEFAULT_CACHE_FILE)).cache.get('files', {})
+        file_cache = ExtractionCache(str(EXTRACTION_CACHE_FILE)).cache.get('files', {})
         merge_stats = merge_extraction(unified_data, location_data, paths, file_cache)
         print(f"Merged extraction results: {merge_stats}")
 
@@ -195,7 +190,7 @@ def run_extraction(paths):
         update_progress('🗺️ Generating interactive map')
         
         # Generate map from unified storage
-        from visualize_map import create_map
+        from lib.map_builder import create_map
         
         # Convert unified data to format expected by create_map
         locations_for_map = []
@@ -209,7 +204,7 @@ def run_extraction(paths):
                 'folders': folders
             })
         
-        map_file = Path(__file__).parent / 'travel_map.html'
+        map_file = TRAVEL_MAP_FILE
         create_map(locations_for_map, str(map_file), radius_km=50)
         
         end_time = time.time()
@@ -288,8 +283,7 @@ def status():
 @app.route('/map')
 def view_map():
     """Render the map view page with filters."""
-    base_path = Path(__file__).parent
-    unified_data_file = base_path / 'travel_data.json'
+    unified_data_file = TRAVEL_DATA_FILE
     
     # Check if unified data exists
     if not unified_data_file.exists():
@@ -492,7 +486,7 @@ def geocode_cluster():
             return jsonify({'success': False, 'error': 'Could not geocode location'})
         
         # Save to cache
-        cache_file = Path(__file__).parent / '.extraction_cache.json'
+        cache_file = EXTRACTION_CACHE_FILE
         if cache_file.exists():
             from lib.cache import ExtractionCache
             cache = ExtractionCache(str(cache_file))
@@ -920,12 +914,11 @@ def generate_filtered_map():
 def clear_cache():
     """Clear all data including the unified storage file."""
     try:
-        base_path = Path(__file__).parent
         files_to_clear = [
-            base_path / 'travel_data.json',  # Unified storage
-            base_path / '.extraction_cache.json',  # EXIF cache
-            base_path / 'travel_map.html',
-            base_path / 'filtered_map.html'
+            TRAVEL_DATA_FILE,  # Unified storage
+            EXTRACTION_CACHE_FILE,  # EXIF cache
+            TRAVEL_MAP_FILE,
+            FILTERED_MAP_FILE
         ]
         
         cleared_files = []
@@ -956,8 +949,7 @@ def clear_cache():
 def export_data():
     """Export all travel data as a single JSON file."""
     try:
-        base_path = Path(__file__).parent
-        data_file = base_path / 'travel_data.json'
+        data_file = TRAVEL_DATA_FILE
         
         if not data_file.exists():
             # Try to migrate from old format
@@ -1014,8 +1006,7 @@ def import_data():
             }), 400
         
         # Save to unified storage
-        base_path = Path(__file__).parent
-        data_file = base_path / 'travel_data.json'
+        data_file = TRAVEL_DATA_FILE
         
         with open(data_file, 'w', encoding='utf-8') as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
@@ -1028,7 +1019,7 @@ def import_data():
         
         # Generate map from imported data
         try:
-            from visualize_map import create_map
+            from lib.map_builder import create_map
             
             # Create location list in the format expected by create_map
             locations_for_map = []
@@ -1048,7 +1039,7 @@ def import_data():
                     })
             
             if locations_for_map:
-                map_file = base_path / 'travel_map.html'
+                map_file = TRAVEL_MAP_FILE
                 create_map(locations_for_map, str(map_file))
                 print(f"✓ Map generated with {len(locations_for_map)} locations")
         except Exception as e:
@@ -1073,7 +1064,6 @@ def import_data():
 def migrate_to_unified_storage():
     """Migrate from old separate files to unified storage."""
     try:
-        base_path = Path(__file__).parent
         data = {
             'version': '1.0',
             'metadata': {
@@ -1098,14 +1088,14 @@ def migrate_to_unified_storage():
         }
         
         # Load cache
-        cache_file = base_path / '.extraction_cache.json'
+        cache_file = EXTRACTION_CACHE_FILE
         if cache_file.exists():
             with open(cache_file, 'r', encoding='utf-8') as f:
                 old_cache = json.load(f)
                 data['cache'] = old_cache.get('files', {})
         
         # Load locations from CSV
-        csv_file = base_path / 'travel_locations.csv'
+        csv_file = LOCATIONS_CSV_FILE
         if csv_file.exists():
             import csv
             with open(csv_file, 'r', encoding='utf-8') as f:
@@ -1127,7 +1117,7 @@ def migrate_to_unified_storage():
         data['metadata']['total_locations'] = len(data['locations'])
         
         # Save unified file
-        unified_file = base_path / 'travel_data.json'
+        unified_file = TRAVEL_DATA_FILE
         with open(unified_file, 'w', encoding='utf-8') as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
         
@@ -1211,7 +1201,7 @@ def get_preferences():
 @app.route('/filtered_map')
 def view_filtered_map():
     """Serve the filtered map."""
-    map_file = Path(__file__).parent / 'filtered_map.html'
+    map_file = FILTERED_MAP_FILE
     
     if not map_file.exists():
         return "Filtered map not yet generated.", 404
@@ -1221,7 +1211,7 @@ def view_filtered_map():
 
 if __name__ == '__main__':
     # Create templates directory if it doesn't exist
-    templates_dir = Path(__file__).parent / 'templates'
+    templates_dir = TEMPLATES_DIR
     templates_dir.mkdir(exist_ok=True)
     
     # Create map view template

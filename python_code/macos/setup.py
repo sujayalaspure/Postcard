@@ -1,22 +1,18 @@
 """
 Setup script for creating a macOS application bundle using py2app.
+
+Run from python_code/ (macos/build_app.sh does this for you):
+    python macos/setup.py py2app
 """
 
 from setuptools import setup
 
-APP = ['app_launcher.py']
+import glob
+
+APP = ['macos/app_launcher.py']
 DATA_FILES = [
-    ('templates', ['templates/index.html', 'templates/map_view.html']),
-    ('lib', [
-        'lib/__init__.py',
-        'lib/cache.py',
-        'lib/csv_writer.py',
-        'lib/exif_handler.py',
-        'lib/extractor.py',
-        'lib/file_scanner.py',
-        'lib/geocoding.py',
-        'lib/video_handler.py',
-    ]),
+    ('templates', sorted(glob.glob('templates/*.html'))),
+    ('lib', sorted(glob.glob('lib/*.py'))),
 ]
 
 OPTIONS = {
@@ -47,11 +43,16 @@ OPTIONS = {
     'includes': [
         'web_app',
         'lib.cache',
+        'lib.clustering',
         'lib.csv_writer',
         'lib.exif_handler',
         'lib.extractor',
         'lib.file_scanner',
         'lib.geocoding',
+        'lib.map_builder',
+        'lib.merge',
+        'lib.metadata',
+        'lib.paths',
         'lib.video_handler',
     ],
     'excludes': [

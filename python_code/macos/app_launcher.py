@@ -38,8 +38,8 @@ if getattr(sys, 'frozen', False):
     bundle_dir = sys._MEIPASS if hasattr(sys, '_MEIPASS') else os.path.dirname(sys.executable)
     app_dir = Path(bundle_dir).parent / 'Resources'
 else:
-    # Running in normal Python environment
-    app_dir = Path(__file__).parent
+    # Running in normal Python environment: python_code/ (one level above macos/)
+    app_dir = Path(__file__).resolve().parent.parent
 
 sys.path.insert(0, str(app_dir))
 os.chdir(str(app_dir))
