@@ -1,0 +1,156 @@
+import AppCore
+import AppKit
+import GalleryFeature
+import LibraryFeature
+import MapFeature
+import RecapFeature
+import SwiftUI
+
+@main
+struct TravelLocationExtractorApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @State private var model = AppModel()
+
+    var body: some Scene {
+        Window("Travel Location Extractor", id: "main") {
+            ContentView()
+                .environment(model)
+                .frame(minWidth: 960, minHeight: 600)
+                .task { if model.store == nil { model.load() } }
+        }
+        .commands { AppCommands(model: model) }
+
+        Settings {
+            SettingsView()
+                .environment(model)
+        }
+    }
+}
+
+/// Lets the app run as a regular foreground app even when launched as a bare SwiftPM
+/// executable (e.g. `swift run` or from Xcode without a bundle).
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+}
+
+struct ContentView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        NavigationSplitView {
+            List {
+                Section("Folders") { FoldersSection() }
+                Section("Filter") { FiltersView() }
+            }
+            .listStyle(.sidebar)
+            .dropDestination(for: URL.self) { urls, _ in
+                let folders = urls.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+                guard !folders.isEmpty, !model.isScanning else { return false }
+                model.addFolders(folders)
+                return true
+            }
+            .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 360)
+        } detail: {
+            MapScreen()
+                .inspector(isPresented: Binding(
+                    get: { model.isInspectorPresented },
+                    set: { if !$0 { model.closeInspector() } })) {
+                    Group {
+                        if let id = model.selectedPlaceID {
+                            PlaceDetailView(placeID: id)
+                        } else if model.showTripsPanel {
+                            TripsPanel()
+                        }
+                    }
+                    .inspectorColumnWidth(min: 320, ideal: 400, max: 640)
+                }
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    model.showSearch = true
+                } label: {
+                    Label("Search", systemImage: "magnifyingglass")
+                }
+                .help("Search places, trips, dates and folders (⌘F)")
+                ScanStatusView()
+                Button {
+                    model.showStats = true
+                } label: {
+                    Label("Year Stats", systemImage: "chart.bar")
+                }
+                .help("Year summary")
+                Button {
+                    model.showRecapPoster = true
+                } label: {
+                    Label("Year Recap", systemImage: "photo.artframe")
+                }
+                .help("Make a year recap poster")
+            }
+        }
+        .overlay {
+            if model.showSearch {
+                SearchPanel()
+                    .environment(model)
+                    .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: model.showSearch)
+        .sheet(isPresented: $model.showStats) {
+            StatsView().environment(model)
+        }
+        .sheet(isPresented: $model.showRecapPoster) {
+            RecapPosterView().environment(model)
+        }
+        .alert("Travel Location Extractor",
+               isPresented: Binding(get: { model.alertMessage != nil }, set: { if !$0 { model.alertMessage = nil } })) {
+            Button("OK") { model.alertMessage = nil }
+        } message: {
+            Text(model.alertMessage ?? "")
+        }
+    }
+}
+
+struct AppCommands: Commands {
+    let model: AppModel
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("Add Folder…") { model.presentAddFolderPanel() }
+                .keyboardShortcut("o")
+            Button("Scan All Folders") { model.startScan() }
+                .keyboardShortcut("r")
+                .disabled(model.isScanning)
+            Button("Cancel Scan") { model.cancelScan() }
+                .keyboardShortcut(".")
+                .disabled(!model.isScanning)
+        }
+        CommandGroup(after: .textEditing) {
+            Button("Search Library…") { model.showSearch = true }
+                .keyboardShortcut("f")
+        }
+        CommandGroup(replacing: .importExport) {
+            Button("Import Library…") { model.presentImportPanel(legacy: false) }
+            Button("Import from Python App (travel_data.json)…") { model.presentImportPanel(legacy: true) }
+            Divider()
+            Button("Export Library…") { model.presentExportPanel() }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+        }
+        CommandMenu("Map") {
+            Button(model.settings.showRoute ? "Hide Route" : "Show Route") { model.settings.showRoute.toggle() }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+            Button("Year Stats") { model.showStats = true }
+            Button("Year Recap Poster…") { model.showRecapPoster = true }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
+            Divider()
+            Button("Name Places Now") { model.startNamingIfEnabled() }
+                .disabled(!model.settings.geocodingEnabled)
+        }
+    }
+}

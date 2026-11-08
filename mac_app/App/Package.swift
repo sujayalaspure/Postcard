@@ -1,0 +1,43 @@
+// swift-tools-version: 6.0
+//
+// Travel Location Extractor: the SwiftUI app.
+//
+//   AppCore                  AppModel (state + actions), settings, shared helpers
+//   MapFeature               map, markers, route, filters, year stats
+//   GalleryFeature           place panel, thumbnails, Quick Look, video playback
+//   LibraryFeature           folders sidebar, scan progress, settings, import/export UI
+//   RecapFeature             year recap poster (render + export PNG/PDF)
+//   TravelLocationExtractor  the executable: window, layout, menus
+//
+// Build a signed .app with ../Scripts/build_app.sh, or open this Package.swift in Xcode to run.
+
+import PackageDescription
+
+let package = Package(
+    name: "TravelLocationExtractorApp",
+    platforms: [.macOS(.v14)],
+    products: [
+        .executable(name: "TravelLocationExtractor", targets: ["TravelLocationExtractor"]),
+    ],
+    dependencies: [
+        .package(path: "../TLECore"),
+    ],
+    targets: [
+        .target(
+            name: "AppCore",
+            dependencies: [
+                .product(name: "TLEModels", package: "TLECore"),
+                .product(name: "TLEStore", package: "TLECore"),
+                .product(name: "TLELibrary", package: "TLECore"),
+            ]
+        ),
+        .target(name: "MapFeature", dependencies: ["AppCore", .product(name: "TLEModels", package: "TLECore")]),
+        .target(name: "GalleryFeature", dependencies: ["AppCore", .product(name: "TLEModels", package: "TLECore")]),
+        .target(name: "LibraryFeature", dependencies: ["AppCore", .product(name: "TLEModels", package: "TLECore"), .product(name: "TLELibrary", package: "TLECore")]),
+        .target(name: "RecapFeature", dependencies: ["AppCore", .product(name: "TLEModels", package: "TLECore")]),
+        .executableTarget(
+            name: "TravelLocationExtractor",
+            dependencies: ["AppCore", "MapFeature", "GalleryFeature", "LibraryFeature", "RecapFeature"]
+        ),
+    ]
+)

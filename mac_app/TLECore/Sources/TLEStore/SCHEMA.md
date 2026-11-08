@@ -1,0 +1,149 @@
+# Travel Location Extractor: database schema
+
+File: `~/Library/Application Support/Travel Location Extractor/library.sqlite` (SQLite, WAL mode).
+Schema version: `PRAGMA user_version` (currently **1**). It changes only through numbered migrations.
+Open it read-only; the app is the only writer. Column names are plain snake_case.
+
+Conventions:
+
+- **Local time**: capture times are the wall-clock time where the photo was taken, with no timezone
+  conversion. Group by day/month with `captured_local`, not `captured_at`.
+- **Coordinates**: decimal degrees (WGS84). `lat` in -90...90, `lon` in -180...180. NULL when unknown.
+- **Distances**: kilometres. **Sizes**: bytes. **mtime**: seconds since 1970 (UTC, fractional).
+- **Booleans**: integers 0 / 1.
+- **Paths**: absolute POSIX paths of files on disk (external drives may be offline).
+
+## Table `folders`
+
+Folders the user added to the library.
+
+| column | type | meaning |
+| --- | --- | --- |
+| id | INTEGER PK | |
+| path | TEXT, unique | absolute folder path, no trailing slash |
+| bookmark | BLOB | security-scoped bookmark data (opaque; ignore) |
+| volume_uuid | TEXT | volume identifier, to recognise a drive when unplugged |
+| volume_name | TEXT | volume display name, e.g. `Travel SSD` |
+| added_at | TEXT | UTC ISO 8601, `2025-05-03T13:53:49Z` |
+| last_scan_at | TEXT | UTC ISO 8601, NULL if never scanned |
+
+## Table `places`
+
+A cluster of media for one month: one marker on the map. Rebuilt after every scan.
+Unique on `(cluster_id, month)`.
+
+| column | type | meaning |
+| --- | --- | --- |
+| id | INTEGER PK | changes when places are rebuilt; do not store long-term |
+| cluster_id | TEXT | stable id derived from the centre, e.g. `cluster_14.09_74.49` |
+| month | TEXT | `YYYY-MM` of the capture (local time) |
+| lat, lon | REAL | centre: mean of the month's member coordinates |
+| name | TEXT | place name, NULL until reverse-geocoded or renamed |
+| country | TEXT | country name, NULL if unknown |
+| name_is_manual | INTEGER | 1 if the user typed the name (never overwritten by geocoding) |
+| media_count | INTEGER | number of media rows with this `place_id` |
+| first_captured, last_captured | TEXT | local time `YYYY-MM-DDTHH:MM:SS` of the earliest / latest member |
+
+## Table `media`
+
+One row per photo or video file with its extracted GPS and capture time (the per-file cache).
+
+| column | type | meaning |
+| --- | --- | --- |
+| id | INTEGER PK | |
+| folder_id | INTEGER | FK `folders(id)`, rows are deleted with their folder |
+| path | TEXT, unique | absolute file path |
+| kind | TEXT | `photo` or `video` |
+| size | INTEGER | file size in bytes |
+| mtime | REAL | file modification time, seconds since 1970 |
+| lat, lon | REAL | coordinates, NULL when the file has no location |
+| captured_at | TEXT | local wall time with UTC offset when known: `2025-05-03T19:23:49+05:30`; without offset when unknown; NULL if no date |
+| captured_local | TEXT | the same wall time without offset: `2025-05-03T19:23:49`. **Use this for ordering, ranges and grouping** (string comparison works) |
+| utc_offset_min | INTEGER | UTC offset in minutes (`330` = +05:30), NULL when the source has none |
+| date_source | TEXT | where the time came from, see below |
+| gps_source | TEXT | where lat/lon came from, see below; NULL when no coordinates |
+| place_id | INTEGER | FK `places(id)`, NULL if the file is in no place; set NULL when the place goes away |
+| extractor_version | INTEGER | version of the extraction rules that produced the row |
+
+`kind`: `photo`, `video`.
+
+`date_source` values, roughly in order of trust:
+
+| value | meaning |
+| --- | --- |
+| exifOriginal | EXIF DateTimeOriginal |
+| exifDigitized | EXIF DateTimeDigitized |
+| quicktimeCreation | `com.apple.quicktime.creationdate` (local time + offset) |
+| srt | DJI .SRT sidecar first-frame time |
+| filename | date parsed from the file name (e.g. `DJI_20250503191149`) |
+| quicktimeUTC | QuickTime creation date in UTC, converted to local |
+| tiffDateTime | TIFF DateTime (last edit time; less reliable) |
+| exiftool | read by the exiftool fallback |
+| mtime | file modification time (last resort; unreliable) |
+
+`gps_source` values:
+
+| value | meaning |
+| --- | --- |
+| metadata | EXIF GPS (photos) or QuickTime ISO 6709 location (videos) |
+| srt | DJI .SRT sidecar |
+| exiftool | exiftool fallback (Insta360 etc.) |
+| inferred | borrowed from the closest-in-time geotagged file; less exact |
+
+## Table `settings`
+
+`key TEXT PRIMARY KEY`, `value TEXT` (JSON). App preferences; not interesting for queries.
+
+## Indexes
+
+`media(path)` unique, `media(folder_id)`, `media(place_id)`, `media(captured_local)`,
+`media(lat, lon)`, `places(cluster_id, month)` unique, `places(month)`, `places(first_captured)`.
+
+## Example queries
+
+Places in a month, busiest first:
+
+```sql
+SELECT id, name, country, lat, lon, media_count, first_captured, last_captured
+FROM places WHERE month = '2025-05' ORDER BY media_count DESC;
+```
+
+Media near a point (about 5 km around 15.30, 73.90; bounding box, then check distance yourself or
+accept a square):
+
+```sql
+SELECT path, kind, captured_at, lat, lon FROM media
+WHERE lat BETWEEN 15.255 AND 15.345 AND lon BETWEEN 73.853 AND 73.947
+ORDER BY captured_local LIMIT 100;
+```
+
+Timeline of a trip (places in the order visited):
+
+```sql
+SELECT id, month, name, country, first_captured, last_captured, media_count
+FROM places WHERE first_captured >= '2025-05-01T00:00:00' AND first_captured <= '2025-05-31T23:59:59'
+ORDER BY first_captured;
+```
+
+Photos and videos per day for a month:
+
+```sql
+SELECT substr(captured_local, 1, 10) AS day, kind, COUNT(*) AS n FROM media
+WHERE captured_local >= '2025-05-01' AND captured_local < '2025-06-01'
+GROUP BY day, kind ORDER BY day;
+```
+
+Files in a place with their place name:
+
+```sql
+SELECT m.path, m.captured_at, p.name FROM media m JOIN places p ON p.id = m.place_id
+WHERE p.id = 42 ORDER BY m.captured_local;
+```
+
+Files without any location:
+
+```sql
+SELECT path, captured_at FROM media WHERE lat IS NULL ORDER BY captured_local LIMIT 100;
+```
+
+Prefer the typed tools (`list_places`, `search_media`, `trip_timeline`, ...) when they fit; use SQL for the rest.

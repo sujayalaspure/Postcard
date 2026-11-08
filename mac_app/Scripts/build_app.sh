@@ -1,0 +1,88 @@
+#!/bin/bash
+# Builds "Travel Location Extractor.app" from the App SwiftPM package and signs it.
+#
+#   Scripts/build_app.sh            release build into mac_app/build/
+#   Scripts/build_app.sh --debug    debug build (faster, for trying changes)
+#
+# Signing uses the first "Apple Development" identity in the keychain, or ad-hoc signing
+# if there is none. Override with SIGN_IDENTITY="..." Scripts/build_app.sh
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+APP_PKG="$ROOT/App"
+OUT="$ROOT/build"
+NAME="Travel Location Extractor"
+BUNDLE_ID="com.sujayalaspure.TravelLocationExtractor"
+VERSION="0.2.0"
+CONFIG="release"
+[[ "${1:-}" == "--debug" ]] && CONFIG="debug"
+
+echo "Building ($CONFIG)…"
+swift build --package-path "$APP_PKG" -c "$CONFIG" --product TravelLocationExtractor
+BIN="$(swift build --package-path "$APP_PKG" -c "$CONFIG" --show-bin-path)/TravelLocationExtractor"
+
+APP="$OUT/$NAME.app"
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$BIN" "$APP/Contents/MacOS/TravelLocationExtractor"
+# App icon (regenerate with: swift Scripts/make_icon.swift)
+cp "$APP_PKG/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+
+# SwiftPM resource bundles (e.g. TLECore's SCHEMA.md) must sit next to the executable's bundle resources.
+BIN_DIR="$(dirname "$BIN")"
+for bundle in "$BIN_DIR"/*.bundle; do
+    [[ -e "$bundle" ]] && cp -R "$bundle" "$APP/Contents/Resources/"
+done
+
+cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>$NAME</string>
+    <key>CFBundleDisplayName</key><string>$NAME</string>
+    <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
+    <key>CFBundleExecutable</key><string>TravelLocationExtractor</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleAllowMixedLocalizations</key><true/>
+    <key>CFBundleShortVersionString</key><string>$VERSION</string>
+    <key>CFBundleVersion</key><string>$VERSION</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.photography</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSHumanReadableCopyright</key><string>Personal use</string>
+    <key>NSMicrophoneUsageDescription</key><string>The microphone is used only while you dictate a note.</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>Speech recognition turns your dictation into note text.</string>
+</dict>
+</plist>
+PLIST
+
+IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')}"
+if [[ -n "$IDENTITY" ]]; then
+    echo "Signing with: $IDENTITY"
+    # Hardened runtime blocks the microphone unless the audio-input entitlement is present.
+    ENTITLEMENTS="$(dirname "$APP")/TravelLocationExtractor.entitlements"
+    cat > "$ENTITLEMENTS" <<ENT
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.device.audio-input</key><true/>
+</dict>
+</plist>
+ENT
+    codesign --force --deep --options runtime --timestamp=none --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$APP"
+else
+    echo "No Apple Development identity found; signing ad hoc."
+    codesign --force --deep --sign - "$APP"
+fi
+codesign --verify --deep --strict "$APP"
+
+echo ""
+echo "Built: $APP"
+echo "Run:   open \"$APP\""
+echo "Install: drag it into /Applications"

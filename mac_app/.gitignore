@@ -1,0 +1,5 @@
+.build*/
+.swiftpm/
+*.xcodeproj/
+reference.json
+build/

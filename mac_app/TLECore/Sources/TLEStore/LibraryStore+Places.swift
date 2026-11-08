@@ -1,0 +1,116 @@
+import Foundation
+import GRDB
+import TLEModels
+
+/// How far (km) an old named place may be from a rebuilt place, in the same month, for its name
+/// to carry over (same rule as `python_code/lib/merge.py`).
+public let placeNameCarryKm = 3.0
+
+extension LibraryStore {
+    private struct OldPlace {
+        var clusterID: String, month: String, lat: Double, lon: Double
+        var name: String?, country: String?, manual: Bool
+    }
+
+    /// Rebuilds the `places` table from `places`, in one transaction.
+    ///
+    /// - Sets `media.place_id` for every path in each place's `mediaPaths`.
+    /// - Stores `inferred` coordinates on those media rows (`gps_source = 'inferred'`).
+    /// - Carries name, country and `name_is_manual` from the old place with the same
+    ///   `(cluster_id, month)`, else from the nearest old *named* place in the same month within
+    ///   3 km.
+    /// - Computes `media_count`, `first_captured`, `last_captured` from the media rows.
+    ///
+    /// Note: media rows previously marked `inferred` but absent from `inferred` keep their old
+    /// coordinates; callers should treat `gps_source == .inferred` records as having no real GPS
+    /// when recomputing inference.
+    /// Returns the number of names carried over.
+    @discardableResult
+    public func replacePlaces(_ places: [PlaceRecord], inferred: [String: Coordinate] = [:]) throws -> Int {
+        try pool.write { db in
+            let old = try Row.fetchAll(db, sql: """
+                SELECT cluster_id, month, lat, lon, name, country, name_is_manual FROM places
+                """).map { OldPlace(clusterID: $0["cluster_id"], month: $0["month"], lat: $0["lat"], lon: $0["lon"],
+                                    name: $0["name"], country: $0["country"],
+                                    manual: ($0["name_is_manual"] as Int64) != 0) }
+            var byKey: [String: OldPlace] = [:]
+            var namedByMonth: [String: [OldPlace]] = [:]
+            for o in old {
+                byKey[o.clusterID + "\u{0}" + o.month] = o
+                if o.name != nil { namedByMonth[o.month, default: []].append(o) }
+            }
+
+            try db.execute(sql: "UPDATE media SET place_id = NULL WHERE place_id IS NOT NULL")
+            try db.execute(sql: "DELETE FROM places")
+
+            let insert = try db.cachedStatement(sql: """
+                INSERT INTO places (cluster_id, month, lat, lon, name, country, name_is_manual,
+                                    media_count, first_captured, last_captured)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """)
+            let assign = try db.cachedStatement(sql: "UPDATE media SET place_id = ? WHERE path = ?")
+            var carried = 0
+
+            for p in places {
+                var carry: OldPlace? = byKey[p.clusterID + "\u{0}" + p.month]
+                if carry == nil {
+                    var best: (km: Double, place: OldPlace)?
+                    for o in namedByMonth[p.month] ?? [] {
+                        let d = Geo.haversineKm(p.center.latitude, p.center.longitude, o.lat, o.lon)
+                        if d <= placeNameCarryKm, best == nil || d < best!.km { best = (d, o) }
+                    }
+                    carry = best?.place
+                }
+                if carry?.name != nil { carried += 1 }
+                try insert.execute(arguments: [
+                    p.clusterID, p.month, p.center.latitude, p.center.longitude,
+                    carry?.name, carry?.country, (carry?.manual ?? false) ? 1 : 0,
+                    p.mediaPaths.count, p.firstCaptured?.isoString, p.lastCaptured?.isoString,
+                ])
+                let placeID = db.lastInsertedRowID
+                for path in p.mediaPaths { try assign.execute(arguments: [placeID, path]) }
+            }
+
+            if !inferred.isEmpty {
+                let st = try db.cachedStatement(sql: "UPDATE media SET lat = ?, lon = ?, gps_source = 'inferred' WHERE path = ?")
+                for (path, c) in inferred { try st.execute(arguments: [c.latitude, c.longitude, path]) }
+            }
+            try Self.refreshPlaceStats(db)
+            return carried
+        }
+    }
+
+    /// Sets a user-chosen name (`name_is_manual = 1`). Returns false if no such place.
+    @discardableResult
+    public func renamePlace(id: Int64, name: String) throws -> Bool {
+        try pool.write { db in
+            try db.execute(sql: "UPDATE places SET name = ?, name_is_manual = 1 WHERE id = ?", arguments: [name, id])
+            return db.changesCount > 0
+        }
+    }
+
+    /// Sets a geocoder-provided name/country. Never overwrites a manual name (a manual place only
+    /// gets its country filled in when it had none). Returns true if the name was written.
+    @discardableResult
+    public func setPlaceName(id: Int64, name: String?, country: String?) throws -> Bool {
+        try pool.write { db in
+            try db.execute(sql: """
+                UPDATE places SET name = ?, country = ? WHERE id = ? AND name_is_manual = 0
+                """, arguments: [name, country, id])
+            let wrote = db.changesCount > 0
+            if !wrote, let country {
+                try db.execute(sql: "UPDATE places SET country = ? WHERE id = ? AND country IS NULL",
+                               arguments: [country, id])
+            }
+            return wrote
+        }
+    }
+
+    /// Places without a name yet (the geocoder's work list), oldest id first.
+    public func unnamedPlaces() throws -> [PlaceSummary] {
+        try pool.read { db in
+            try Row.fetchAll(db, sql: placeSummarySelect + " WHERE p.name IS NULL ORDER BY p.id")
+                .map(placeSummary(from:))
+        }
+    }
+}
