@@ -364,3 +364,19 @@ func seededStore() throws -> (LibraryStore, LibraryQueries, URL) {
         #expect(try q.libraryStatus().totalMedia == 2500)
     }
 }
+
+@Suite struct ReadOnlyOpenTests {
+    /// The MCP server opens the library read-only; that must work even when the WAL side files
+    /// are gone (database copied or restored while no other process had it open).
+    @Test func opensWithoutWALSideFiles() throws {
+        let url: URL = try {
+            let store = try LibraryStore.temporary()   // closed when this closure returns
+            _ = try store.schemaVersion()
+            return store.url
+        }()
+        for suffix in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: url.path + suffix) }
+        #expect(!FileManager.default.fileExists(atPath: url.path + "-shm"))
+        let queries = try LibraryQueries(url: url)
+        #expect(try queries.libraryStatus().totalMedia == 0)
+    }
+}

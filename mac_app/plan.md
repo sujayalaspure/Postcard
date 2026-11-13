@@ -175,8 +175,8 @@ The app's Settings shows this snippet with a Copy button.
 **Resources:** `travel://schema` (the SCHEMA.md text) and `travel://places/{year}`, so an agent can
 load the schema before writing SQL.
 
-**Write tools (phase 4, off by default):** `rename_place(place_id, name)` and
-`set_place_name_manual`. They are enabled only by a Settings toggle, and the server also refuses
+**Write tools (phase 5, off by default):** `rename_place(place_id, name)`, which stores a manual
+name. They are enabled only by a Settings toggle, and the server also refuses
 writes unless started with `--allow-writes`. This keeps your location history read-only to agents
 unless you opt in.
 
@@ -262,7 +262,7 @@ run extraction on your library.
 | **2. Full map app** (in progress) | SwiftUI app with every v1 feature except Insta360: folders (picker, drag-and-drop, bookmarks, offline drives), scan with live progress/cancel, MapKit places sized by count, year/month filters (persisted), route polyline, place panel + thumbnail gallery, Quick Look, inline video, Reveal in Finder, place names (geocoded in the background + manual rename), JSON export/import, legacy `travel_data.json` importer (keeps names), year stats, settings. Built as a SwiftPM package (`App/`) and bundled into a signed `.app` by `Scripts/build_app.sh`, so XcodeGen isn't needed. | The full library is visible on the map and updates live during a scan. Rescanning unchanged folders takes under 15 s. Python data imported with place names. Day-to-day parity with the web app, so the Python app can retire. |
 | ~~**3. Insta360**~~ | Dropped: Insta360 files have no usable GPS. `.insv`/`.insp` are hidden from the place gallery. | — |
 | **4. Release polish** | App icon, signed release build, notarization notes (needs a Developer ID certificate) | A signed `.app` runs after drag-and-drop install |
-| **5. MCP for AI agents** (paused) | Resume the existing `TLEMCP` server: `tle mcp`, embed `tle` in the app bundle, MCP settings pane with config snippet, opt-in write tools (`rename_place`) | `tle mcp` answers `list_places`/`search_media` against the real library (MCP Inspector); writes only when enabled |
+| **5. MCP for AI agents** ✅ code done | `tle mcp` ships in the app bundle (`Contents/MacOS/tle`, built and signed by `Scripts/build_app.sh`). Settings → AI Agents shows Claude Desktop / Claude Code snippets with Copy. Opt-in `rename_place` needs both `--allow-writes` and the Settings switch (`mcp_allow_writes`, checked on every call). The app reloads when it comes to the front, so agent renames show up. | `tle mcp` answers `list_places`/`search_media` against the real library (MCP Inspector); writes only when enabled |
 
 Each phase ends with a commit (or PR) you review before the next starts.
 

@@ -254,9 +254,16 @@ struct Bench: AsyncParsableCommand {
 struct MCPCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "mcp",
-        abstract: "Run the read-only MCP server over stdio (for Claude Desktop, Claude Code and other MCP clients).")
+        abstract: "Run the MCP server over stdio (for Claude Desktop, Claude Code and other MCP clients).",
+        discussion: """
+        Read-only by default. With --allow-writes the server also offers rename_place, which still \
+        refuses unless 'Allow agents to rename places' is on in the app's Settings.
+        """)
 
     @OptionGroup var options: Options
+
+    @Flag(name: .long, help: "Offer write tools (rename_place). They also need the app's Settings switch.")
+    var allowWrites = false
 
     func run() async throws {
         let url = try databaseURL(options.db)
@@ -265,6 +272,16 @@ struct MCPCommand: AsyncParsableCommand {
             throw ExitCode(1)
         }
         let queries = try LibraryQueries(url: url)
-        try await TravelMCPServer(queries: queries).run()
+        var writeTools: [MCPToolDefinition] = []
+        if allowWrites {
+            let store = try LibraryStore(url: url)
+            writeTools = TravelMCPWriteTools.tools(
+                writesEnabled: {
+                    (try? store.setting(TravelMCPWriteTools.allowWritesSettingKey, as: Bool.self)) == true
+                },
+                renamePlace: { id, name in try store.renamePlace(id: id, name: name) })
+            log("tle mcp: write tools offered (they work only while enabled in the app's Settings).")
+        }
+        try await TravelMCPServer(queries: queries, additionalTools: writeTools).run()
     }
 }

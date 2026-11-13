@@ -37,7 +37,8 @@ public struct TravelMCPServer: Sendable {
     - Coordinates are WGS84 decimal degrees (latitude, longitude). Distances are kilometres.
     - gps_source tells where coordinates came from: metadata (EXIF/QuickTime), srt (DJI sidecar), \
     exiftool, or inferred (borrowed from the nearest-in-time geotagged file, so less certain).
-    - Everything is read-only. No tool changes the library or the files.
+    - Everything is read-only unless the server lists write tools (rename_place). No tool ever \
+    changes the photo or video files themselves.
 
     Start with library_status to see what is indexed, then list_places / year_summary. Use \
     search_media for individual files and trip_timeline for ordered itineraries. Results are \
@@ -76,7 +77,7 @@ public struct TravelMCPServer: Sendable {
     public func makeServer() async -> Server {
         let server = Server(
             name: name, version: version, title: "Travel Location Extractor",
-            instructions: Self.instructions,
+            instructions: instructionsText,
             capabilities: .init(resources: .init(subscribe: false, listChanged: false),
                                 tools: .init(listChanged: false)))
         let this = self
@@ -96,6 +97,12 @@ public struct TravelMCPServer: Sendable {
             try this.readResource(uri: params.uri)
         }
         return server
+    }
+
+    var instructionsText: String {
+        guard toolDefinitions.contains(where: { $0.tool.annotations.readOnlyHint == false }) else { return Self.instructions }
+        return Self.instructions + "\n\nWrite tools are available: rename_place sets a manual place name in the library. "
+            + "Only rename when the user asks you to."
     }
 
     // MARK: Tools

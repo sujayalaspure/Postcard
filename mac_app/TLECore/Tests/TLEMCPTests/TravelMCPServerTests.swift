@@ -315,3 +315,71 @@ func make() -> (TravelMCPServer, FakeLibrary) {
         await server.stop()
     }
 }
+
+// MARK: - Write tools
+
+final class WriteSwitch: @unchecked Sendable {
+    nonisolated(unsafe) var enabled = false
+    nonisolated(unsafe) var renamed: [(Int64, String)] = []
+}
+
+func makeWritable() -> (TravelMCPServer, WriteSwitch) {
+    let sw = WriteSwitch()
+    let tools = TravelMCPWriteTools.tools(
+        writesEnabled: { sw.enabled },
+        renamePlace: { id, name in
+            guard id == 1 || id == 2 else { return false }
+            sw.renamed.append((id, name)); return true
+        })
+    return (TravelMCPServer(queries: FakeLibrary(), additionalTools: tools), sw)
+}
+
+@Suite struct WriteToolTests {
+    @Test func notOfferedByDefault() {
+        let (s, _) = make()
+        #expect(!s.toolDefinitions.map(\.tool.name).contains("rename_place"))
+        #expect(!s.instructionsText.contains("rename_place sets"))
+    }
+
+    @Test func offeredWhenPassedIn() {
+        let (s, _) = makeWritable()
+        let def = s.toolDefinitions.first { $0.tool.name == "rename_place" }
+        #expect(def != nil)
+        #expect(def?.tool.annotations.readOnlyHint == false)
+        #expect(s.instructionsText.contains("rename_place sets"))
+    }
+
+    @Test func refusesWhileSwitchIsOff() async {
+        let (s, sw) = makeWritable()
+        let r = await s.callTool(name: "rename_place", arguments: ["place_id": 1, "name": "Home"])
+        #expect(r.isError == true)
+        #expect(text(r).contains("Settings"))
+        #expect(sw.renamed.isEmpty)
+    }
+
+    @Test func renamesWhenEnabled() async throws {
+        let (s, sw) = makeWritable()
+        sw.enabled = true
+        let r = await s.callTool(name: "rename_place", arguments: ["place_id": 2, "name": "  Paris trip  "])
+        #expect(r.isError == false)
+        #expect(sw.renamed.count == 1)
+        #expect(sw.renamed.first?.0 == 2)
+        #expect(sw.renamed.first?.1 == "Paris trip")
+        let obj = try json(r) as? [String: Any]
+        #expect(obj?["name"] as? String == "Paris trip")
+    }
+
+    @Test func validatesArguments() async {
+        let (s, sw) = makeWritable()
+        sw.enabled = true
+        for args: [String: Value] in [["name": "x"], ["place_id": 1], ["place_id": 1, "name": "   "],
+                                      ["place_id": 1, "name": .string(String(repeating: "a", count: 201))]] {
+            let r = await s.callTool(name: "rename_place", arguments: args)
+            #expect(r.isError == true)
+        }
+        let missing = await s.callTool(name: "rename_place", arguments: ["place_id": 99, "name": "x"])
+        #expect(missing.isError == true)
+        #expect(text(missing).contains("list_places"))
+        #expect(sw.renamed.isEmpty)
+    }
+}

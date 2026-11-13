@@ -197,3 +197,9 @@ public protocol LibraryQuerying: Sendable {
     /// Markdown description of the database schema (served to agents as a resource).
     func schemaDocument() -> String
 }
+
+/// Settings shared by the app and the MCP server (`tle mcp`), stored in the library's `settings` table.
+public enum MCPSettings {
+    /// JSON bool: may agents use write tools (rename_place)? Off unless the user turns it on.
+    public static let allowWritesKey = "mcp_allow_writes"
+}

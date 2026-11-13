@@ -48,6 +48,9 @@ public final class AppModel {
     // MARK: UI state shared across features
     public var filter = PlaceFilter() { didSet { persist(filter, key: PlaceFilter.settingsKey); rebuildTrips() } }
     public var settings = AppSettings() { didSet { persist(settings, key: AppSettings.settingsKey) } }
+    /// Lets AI agents rename places through `tle mcp --allow-writes`. Stored on its own key so the
+    /// MCP server (which can't decode AppSettings) reads it on every call.
+    public var mcpAllowWrites = false { didSet { persist(mcpAllowWrites, key: MCPSettings.allowWritesKey) } }
     public var selectedPlaceID: Int64? {
         didSet {
             // Clicking a place highlights the trip it belongs to: if the trip picked in the
@@ -235,6 +238,7 @@ public final class AppModel {
             if let saved = try? store.setting(TripName.settingsKey, as: [TripName].self) { tripNames = saved }
             if let saved = try? store.setting(PlaceAnnotation.settingsKey, as: [PlaceAnnotation].self) { savedPlaceAnnotations = saved }
             if let saved = try? store.setting(PlaceFilter.settingsKey, as: PlaceFilter.self) { filter = saved }
+            if let saved = try? store.setting(MCPSettings.allowWritesKey, as: Bool.self) { mcpAllowWrites = saved }
             reload()
         } catch {
             alertMessage = "Could not open the library: \(error.localizedDescription)"
@@ -257,6 +261,13 @@ public final class AppModel {
         } catch {
             alertMessage = "Could not read the library: \(error.localizedDescription)"
         }
+    }
+
+    /// Called when the app comes to the front: picks up changes other processes made while it was
+    /// in the background (e.g. an AI agent renaming places through `tle mcp`).
+    public func reloadAfterActivation() {
+        guard store != nil, !isScanning else { return }
+        reload()
     }
 
     // MARK: Queries for features

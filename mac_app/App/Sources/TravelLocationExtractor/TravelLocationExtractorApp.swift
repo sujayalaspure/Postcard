@@ -17,6 +17,9 @@ struct TravelLocationExtractorApp: App {
                 .environment(model)
                 .frame(minWidth: 960, minHeight: 600)
                 .task { if model.store == nil { model.load() } }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    model.reloadAfterActivation()
+                }
         }
         .commands { AppCommands(model: model) }
 

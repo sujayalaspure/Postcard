@@ -12,6 +12,7 @@ public struct SettingsView: View {
             GeneralTab().tabItem { Label("General", systemImage: "gearshape") }
             ScanningTab().tabItem { Label("Scanning", systemImage: "magnifyingglass") }
             LibraryTab().tabItem { Label("Library", systemImage: "externaldrive") }
+            AgentsTab().tabItem { Label("AI Agents", systemImage: "sparkles") }
         }
         .frame(width: 480)
         .scenePadding()

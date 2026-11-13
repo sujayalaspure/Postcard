@@ -10,7 +10,7 @@ Status: 🚧 in progress · ✅ done · ❌ won't do · (blank) not started
 | Status | Feature | Notes | Size |
 | --- | --- | --- | --- |
 | ❌ | ~~**Insta360 support** (phase 3)~~ | Won't do: Insta360 `.insv` / `.insp` files carry no usable GPS. They are hidden from the place gallery. | — |
-| | **MCP for AI agents** (phase 5) | Resume the paused `TLEMCP` server so Claude can answer "where was I last March?". | Small (code exists) |
+| ✅ | **MCP for AI agents** (phase 5) | `tle mcp` in the app bundle; Settings → AI Agents has the config snippets and the opt-in rename switch. | Small |
 | | **Release polish** (phase 4) | Notarized build, About window, version/update checks. | Small |
 
 ## Reliving trips

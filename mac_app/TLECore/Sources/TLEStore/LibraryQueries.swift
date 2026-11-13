@@ -9,6 +9,9 @@ public final class LibraryQueries: LibraryQuerying, Sendable {
     public static let maxSQLRows = 1000
 
     private let pool: DatabasePool
+    /// Keeps the WAL side files (`-wal`, `-shm`) alive when this process had to create them.
+    /// It never writes.
+    private let sideFileKeeper: DatabaseQueue?
     var readPool: DatabasePool { pool }
 
     /// Opens an existing database read-only. Throws if the file does not exist.
@@ -16,7 +19,21 @@ public final class LibraryQueries: LibraryQuerying, Sendable {
         var config = Configuration()
         config.readonly = true
         config.busyMode = .timeout(10)
-        pool = try DatabasePool(path: url.path, configuration: config)
+        do {
+            pool = try DatabasePool(path: url.path, configuration: config)
+            sideFileKeeper = nil
+        } catch let error as DatabaseError where error.resultCode == .SQLITE_CANTOPEN
+                    && FileManager.default.fileExists(atPath: url.path) {
+            // A read-only connection can't open a WAL database whose `-shm` file is missing (e.g.
+            // after the database was copied or restored and no other process has it open). A plain
+            // connection creates the side files; holding it open keeps them until we're done.
+            var keeperConfig = Configuration()
+            keeperConfig.busyMode = .timeout(10)
+            let keeper = try DatabaseQueue(path: url.path, configuration: keeperConfig)
+            try keeper.read { _ = try Int.fetchOne($0, sql: "SELECT count(*) FROM sqlite_master") }
+            pool = try DatabasePool(path: url.path, configuration: config)
+            sideFileKeeper = keeper
+        }
     }
 
     // MARK: listPlaces

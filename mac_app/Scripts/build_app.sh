@@ -22,10 +22,18 @@ echo "Building ($CONFIG)…"
 swift build --package-path "$APP_PKG" -c "$CONFIG" --product TravelLocationExtractor
 BIN="$(swift build --package-path "$APP_PKG" -c "$CONFIG" --show-bin-path)/TravelLocationExtractor"
 
+# The `tle` command-line tool ships inside the app (Contents/MacOS/tle) so AI agents can run
+# `tle mcp` with no separate install.
+echo "Building tle ($CONFIG)…"
+CORE_PKG="$ROOT/TLECore"
+swift build --package-path "$CORE_PKG" -c "$CONFIG" --product tle
+TLE_BIN="$(swift build --package-path "$CORE_PKG" -c "$CONFIG" --show-bin-path)/tle"
+
 APP="$OUT/$NAME.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/TravelLocationExtractor"
+cp "$TLE_BIN" "$APP/Contents/MacOS/tle"
 # App icon (regenerate with: swift Scripts/make_icon.swift)
 cp "$APP_PKG/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 
@@ -75,9 +83,12 @@ if [[ -n "$IDENTITY" ]]; then
 </dict>
 </plist>
 ENT
+    # Sign the helper first so the app's signature seals a signed tle.
+    codesign --force --options runtime --timestamp=none --sign "$IDENTITY" "$APP/Contents/MacOS/tle"
     codesign --force --deep --options runtime --timestamp=none --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$APP"
 else
     echo "No Apple Development identity found; signing ad hoc."
+    codesign --force --sign - "$APP/Contents/MacOS/tle"
     codesign --force --deep --sign - "$APP"
 fi
 codesign --verify --deep --strict "$APP"
