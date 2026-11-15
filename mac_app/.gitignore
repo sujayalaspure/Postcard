@@ -3,3 +3,5 @@
 *.xcodeproj/
 reference.json
 build/
+Models/*
+!Models/README.md

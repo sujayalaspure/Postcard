@@ -7,6 +7,7 @@
 //   TLEMetadata    ImageIO / AVFoundation / DJI SRT readers, date + GPS rules
 //   TLEExtraction  folder scanning, extraction engine, GPS inference, clustering
 //   TLEStore       SQLite (GRDB) schema, migrations, LibraryStore, query API
+//   TLEVision      on-device image understanding: MobileCLIP embeddings, Vision tags, frame sampling, vector search
 //   TLELibrary     scan orchestration, import/export, place naming (used by app + CLI)
 //   TLEMCP         MCP server exposing the query API to AI agents (paused until phase 5)
 //   tle            command-line tool: scan, compare, bench, mcp
@@ -21,6 +22,7 @@ let package = Package(
         .library(name: "TLEMetadata", targets: ["TLEMetadata"]),
         .library(name: "TLEExtraction", targets: ["TLEExtraction"]),
         .library(name: "TLEStore", targets: ["TLEStore"]),
+        .library(name: "TLEVision", targets: ["TLEVision"]),
         .library(name: "TLELibrary", targets: ["TLELibrary"]),
         .library(name: "TLEMCP", targets: ["TLEMCP"]),
         .executable(name: "tle", targets: ["tle"]),
@@ -39,7 +41,8 @@ let package = Package(
             dependencies: ["TLEModels", .product(name: "GRDB", package: "GRDB.swift")],
             resources: [.copy("SCHEMA.md")]
         ),
-        .target(name: "TLELibrary", dependencies: ["TLEModels", "TLEMetadata", "TLEExtraction", "TLEStore"]),
+        .target(name: "TLEVision", dependencies: ["TLEModels"]),
+        .target(name: "TLELibrary", dependencies: ["TLEModels", "TLEMetadata", "TLEExtraction", "TLEStore", "TLEVision"]),
         .target(
             name: "TLEMCP",
             dependencies: ["TLEModels", "TLEStore", .product(name: "MCP", package: "swift-sdk")]
@@ -47,13 +50,14 @@ let package = Package(
         .executableTarget(
             name: "tle",
             dependencies: [
-                "TLEModels", "TLEMetadata", "TLEExtraction", "TLEStore", "TLELibrary", "TLEMCP",
+                "TLEModels", "TLEMetadata", "TLEExtraction", "TLEStore", "TLELibrary", "TLEMCP", "TLEVision",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
         ),
         .testTarget(name: "TLEMetadataTests", dependencies: ["TLEMetadata"]),
         .testTarget(name: "TLEExtractionTests", dependencies: ["TLEExtraction"]),
         .testTarget(name: "TLEStoreTests", dependencies: ["TLEStore"]),
+        .testTarget(name: "TLEVisionTests", dependencies: ["TLEVision", "TLEModels"]),
         .testTarget(name: "TLEMCPTests", dependencies: ["TLEMCP", "TLEStore"]),
     ]
 )

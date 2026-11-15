@@ -7,6 +7,7 @@ import Observation
 import TLELibrary
 import TLEModels
 import TLEStore
+import TLEVision
 
 /// State of the current (or last) scan, for the toolbar and progress UI.
 public struct ScanState: Sendable {
@@ -47,7 +48,14 @@ public final class AppModel {
 
     // MARK: UI state shared across features
     public var filter = PlaceFilter() { didSet { persist(filter, key: PlaceFilter.settingsKey); rebuildTrips() } }
-    public var settings = AppSettings() { didSet { persist(settings, key: AppSettings.settingsKey) } }
+    public var settings = AppSettings() {
+        didSet {
+            persist(settings, key: AppSettings.settingsKey)
+            if settings.visualSearchEnabled != oldValue.visualSearchEnabled, store != nil {
+                visualSearchSettingChanged(enabled: settings.visualSearchEnabled)
+            }
+        }
+    }
     /// Lets AI agents rename places through `tle mcp --allow-writes`. Stored on its own key so the
     /// MCP server (which can't decode AppSettings) reads it on every call.
     public var mcpAllowWrites = false { didSet { persist(mcpAllowWrites, key: MCPSettings.allowWritesKey) } }
@@ -100,6 +108,18 @@ public final class AppModel {
     public private(set) var namingState: NamingState?
     /// Last user-facing error or notice (shown as an alert by the app shell).
     public var alertMessage: String?
+
+    // MARK: Natural-language search (see VisualSearch.swift)
+    /// Background indexing progress; nil when idle.
+    public internal(set) var visualIndexState: VisualIndexState?
+    public internal(set) var visualSearchStatus: VisualSearchStatus = .off
+    /// The moment player sheet (a search result being played).
+    public var momentPlayback: MomentPlayback?
+    @ObservationIgnored var visualIndexTask: Task<Void, Never>?
+    @ObservationIgnored var clipModel: ClipModel?
+    @ObservationIgnored var clipModelTask: Task<ClipModel?, Never>?
+    @ObservationIgnored var visualSearch: VisualSearchService?
+    @ObservationIgnored var mountObserver: NSObjectProtocol?
 
     private var scanHandle: ScanHandle?
     private var scanTask: Task<Void, Never>?
@@ -240,6 +260,14 @@ public final class AppModel {
             if let saved = try? store.setting(PlaceFilter.settingsKey, as: PlaceFilter.self) { filter = saved }
             if let saved = try? store.setting(MCPSettings.allowWritesKey, as: Bool.self) { mcpAllowWrites = saved }
             reload()
+            let env = ProcessInfo.processInfo.environment
+            if env["TLE_SHOW_RECAP"] == "1" { self.showRecapPoster = true }
+            if env["TLE_SHOW_STATS"] == "1" { self.showStats = true }
+            if env["TLE_SHOW_SEARCH"] == "1" { self.showSearch = true }
+            if env["TLE_SHOW_TRIPS"] == "1" { self.showTripsPanel = true }
+            if let pid = env["TLE_SELECT_PLACE"].flatMap({ Int64($0) }) { self.selectedPlaceID = pid }
+            observeDriveMounts()
+            startVisualIndexIfEnabled()
         } catch {
             alertMessage = "Could not open the library: \(error.localizedDescription)"
         }
@@ -336,6 +364,8 @@ public final class AppModel {
     /// Scans the given folders (all library folders when nil). Offline folders are skipped.
     public func startScan(folders: [String]? = nil) {
         guard let service, !isScanning else { return }
+        // Indexing reads the same drives and media rows; it resumes after the scan.
+        cancelVisualIndex()
         let handle: ScanHandle
         do { handle = try service.startScan(folders: folders, settings: settings.scan) } catch {
             alertMessage = "Could not start the scan: \(error.localizedDescription)"
@@ -375,6 +405,9 @@ public final class AppModel {
             self?.scanHandle = nil
             self?.reload()
             self?.startNamingIfEnabled()
+            // The cancelled indexer may still be winding down; start once it has.
+            while self?.visualIndexTask != nil { try? await Task.sleep(for: .milliseconds(200)) }
+            self?.startVisualIndexIfEnabled()
         }
     }
 

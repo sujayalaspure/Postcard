@@ -6,6 +6,7 @@
 //   MapFeature               map, markers, route, filters, year stats
 //   GalleryFeature           place panel, thumbnails, Quick Look, video playback
 //   LibraryFeature           folders sidebar, scan progress, settings, import/export UI
+//   MomentsFeature           natural-language search results: thumbnails, moment player
 //   RecapFeature             year recap poster (render + export PNG/PDF)
 //   TravelLocationExtractor  the executable: window, layout, menus
 //
@@ -29,15 +30,17 @@ let package = Package(
                 .product(name: "TLEModels", package: "TLECore"),
                 .product(name: "TLEStore", package: "TLECore"),
                 .product(name: "TLELibrary", package: "TLECore"),
+                .product(name: "TLEVision", package: "TLECore"),
             ]
         ),
-        .target(name: "MapFeature", dependencies: ["AppCore", .product(name: "TLEModels", package: "TLECore")]),
+        .target(name: "MomentsFeature", dependencies: ["AppCore", .product(name: "TLEModels", package: "TLECore")]),
+        .target(name: "MapFeature", dependencies: ["AppCore", "MomentsFeature", .product(name: "TLEModels", package: "TLECore")]),
         .target(name: "GalleryFeature", dependencies: ["AppCore", .product(name: "TLEModels", package: "TLECore")]),
         .target(name: "LibraryFeature", dependencies: ["AppCore", .product(name: "TLEModels", package: "TLECore"), .product(name: "TLELibrary", package: "TLECore")]),
         .target(name: "RecapFeature", dependencies: ["AppCore", .product(name: "TLEModels", package: "TLECore")]),
         .executableTarget(
             name: "TravelLocationExtractor",
-            dependencies: ["AppCore", "MapFeature", "GalleryFeature", "LibraryFeature", "RecapFeature"]
+            dependencies: ["AppCore", "MapFeature", "GalleryFeature", "LibraryFeature", "RecapFeature", "MomentsFeature"]
         ),
     ]
 )

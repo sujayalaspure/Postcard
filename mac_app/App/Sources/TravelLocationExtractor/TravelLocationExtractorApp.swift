@@ -3,6 +3,7 @@ import AppKit
 import GalleryFeature
 import LibraryFeature
 import MapFeature
+import MomentsFeature
 import RecapFeature
 import SwiftUI
 
@@ -81,7 +82,7 @@ struct ContentView: View {
                 } label: {
                     Label("Search", systemImage: "magnifyingglass")
                 }
-                .help("Search places, trips, dates and folders (⌘F)")
+                .help("Search places, trips, dates, folders, and what's in your photos and videos (⌘F)")
                 ScanStatusView()
                 Button {
                     model.showStats = true
@@ -110,6 +111,9 @@ struct ContentView: View {
         }
         .sheet(isPresented: $model.showRecapPoster) {
             RecapPosterView().environment(model)
+        }
+        .sheet(item: $model.momentPlayback) { playback in
+            MomentPlayerView(playback: playback).environment(model)
         }
         .alert("Travel Location Extractor",
                isPresented: Binding(get: { model.alertMessage != nil }, set: { if !$0 { model.alertMessage = nil } })) {

@@ -60,14 +60,14 @@ func seededStore() throws -> (LibraryStore, LibraryQueries, URL) {
         let store = try LibraryStore(url: tempDBURL())
         #expect(try store.schemaVersion() == LibrarySchema.currentVersion)
         let tables = try store.pool.read { try String.fetchAll($0, sql: "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'grdb_%'") }
-        #expect(Set(tables) == ["folders", "places", "media", "settings"])
+        #expect(Set(tables) == ["folders", "places", "media", "settings", "visual_index", "media_frames", "frame_tags"])
         let cols = try store.pool.read { try String.fetchAll($0, sql: "SELECT name FROM pragma_table_info('places')") }
         #expect(cols.contains("country"))
         let mode = try store.pool.read { try String.fetchOne($0, sql: "PRAGMA journal_mode") }
         #expect(mode == "wal")
         // reopening is idempotent
         let again = try LibraryStore(url: store.url)
-        #expect(try again.schemaVersion() == 1)
+        #expect(try again.schemaVersion() == LibrarySchema.currentVersion)
     }
 
     @Test func schemaDocumentIsBundled() throws {
@@ -306,7 +306,7 @@ func seededStore() throws -> (LibraryStore, LibraryQueries, URL) {
         #expect(try q.yearSummary(year: 1999).placeCount == 0)
 
         let s = try q.libraryStatus()
-        #expect(s.schemaVersion == 1)
+        #expect(s.schemaVersion == LibrarySchema.currentVersion)
         #expect(s.totalMedia == 6 && s.locatedMedia == 6 && s.placeCount == 3)
         #expect(s.folders.count == 1)
         #expect(s.folders[0].isOnline == false)           // /lib/trip does not exist
@@ -378,5 +378,77 @@ func seededStore() throws -> (LibraryStore, LibraryQueries, URL) {
         #expect(!FileManager.default.fileExists(atPath: url.path + "-shm"))
         let queries = try LibraryQueries(url: url)
         #expect(try queries.libraryStatus().totalMedia == 0)
+    }
+}
+
+@Suite struct VisualIndexStoreTests {
+    func frame(_ t: Double?, _ fill: UInt8, people: Int = 0, tags: [SceneTag] = []) -> IndexedFrame {
+        IndexedFrame(timeSec: t, people: people, embedding: Data(repeating: fill, count: 8), tags: tags)
+    }
+
+    @Test func candidatesSaveLoadAndInvalidate() throws {
+        let (store, _, _) = try seededStore()
+        let model = "mobileclip-s0"
+        var pending = try store.visualIndexCandidates(model: model)
+        #expect(pending.count == 6)
+        #expect(try store.visualIndexCandidates(model: model, underFolders: ["/lib/other"]).isEmpty)
+
+        let video = pending.first { $0.file.path == "/lib/trip/b.mp4" }!
+        try store.saveVisualIndex(video, model: model, frames: [
+            frame(1, 1, people: 2, tags: [SceneTag(label: "road", confidence: 0.7), SceneTag(label: "sky", confidence: 0.4)]),
+            frame(3, 2),
+        ])
+        let photo = pending.first { $0.file.path == "/lib/trip/a.jpg" }!
+        try store.saveVisualIndex(photo, model: model, frames: [], error: "could not decode image")
+
+        pending = try store.visualIndexCandidates(model: model)
+        #expect(pending.count == 4)                                         // b indexed, a failed (not retried)
+        #expect(try store.visualIndexCandidates(model: "mobileclip-s2").count == 6)   // other model
+        #expect(try store.visualIndexCandidates(model: model, indexerVersion: currentVisualIndexerVersion + 1).count == 6)
+
+        let e = try store.frameEmbeddings(model: model, dimension: 4)
+        #expect(e.count == 2)
+        #expect(e.times == [1, 3] && e.people == [2, 0])
+        #expect(e.packed.count == 16)
+        #expect(try store.frameTags(frameID: e.frameIDs[0]).map(\.label) == ["road", "sky"])
+        #expect(try store.frameEmbeddings(model: model, dimension: 512).count == 0)   // wrong size skipped
+
+        let status = try store.visualIndexStatus(model: model)
+        #expect(status.indexedMedia == 1 && status.failedMedia == 1 && status.frames == 2 && status.pendingMedia == 4)
+
+        // Re-indexing replaces frames.
+        try store.saveVisualIndex(video, model: model, frames: [frame(5, 3)])
+        #expect(try store.frameEmbeddings(model: model, dimension: 4).times == [5])
+
+        // A changed file becomes a candidate again.
+        try store.upsertMedia([rec("/lib/trip/b.mp4", kind: .video, size: 999)], folderPath: "/lib/trip")
+        #expect(try store.visualIndexCandidates(model: model).contains { $0.file.path == "/lib/trip/b.mp4" })
+
+        // Deleting media cascades to frames and tags.
+        try store.removeMedia(paths: ["/lib/trip/b.mp4"])
+        #expect(try store.frameEmbeddings(model: model, dimension: 4).count == 0)
+        let tagCount = try store.pool.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM frame_tags") }
+        #expect(tagCount == 0)
+
+        // Saving for a media row that no longer exists is a no-op.
+        try store.saveVisualIndex(video, model: model, frames: [frame(1, 1)])
+        #expect(try store.frameEmbeddings(model: model, dimension: 4).count == 0)
+    }
+
+    @Test func mediaInfoAndFilters() throws {
+        let (store, _, _) = try seededStore()
+        let all = try store.mediaIDs()
+        #expect(all.count == 6)
+        let info = try store.mediaInfo(ids: Array(all))
+        let a = info.values.first { $0.path == "/lib/trip/a.jpg" }!
+        #expect(a.kind == .photo && a.captured == ldt(2025, 5, 3, 10))
+        #expect(try store.mediaIDs(kind: .video).count == 1)
+        #expect(try store.mediaIDs(fromLocal: "2025-06-01").count == 2)                       // d, e
+        #expect(try store.mediaIDs(fromLocal: "2025-05-03", toLocal: "2025-05-03").count == 2) // a, b (whole day)
+        #expect(try store.mediaIDs(underFolders: ["/lib/none"]).isEmpty)
+        let goa = try store.pool.read { try Int64.fetchOne($0, sql: "SELECT place_id FROM media WHERE path = '/lib/trip/a.jpg'") }!
+        #expect(a.placeID == goa)
+        #expect(try store.mediaIDs(inPlaces: [goa]).count == 2)                                // a, b
+        #expect(try store.mediaIDs(inPlaces: []).isEmpty)
     }
 }

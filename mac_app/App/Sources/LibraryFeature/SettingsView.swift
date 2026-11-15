@@ -11,6 +11,7 @@ public struct SettingsView: View {
         TabView {
             GeneralTab().tabItem { Label("General", systemImage: "gearshape") }
             ScanningTab().tabItem { Label("Scanning", systemImage: "magnifyingglass") }
+            SearchTab().tabItem { Label("Search", systemImage: "text.magnifyingglass") }
             LibraryTab().tabItem { Label("Library", systemImage: "externaldrive") }
             AgentsTab().tabItem { Label("AI Agents", systemImage: "sparkles") }
         }
@@ -163,5 +164,57 @@ private struct LibraryTab: View {
         }
         .formStyle(.grouped)
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct SearchTab: View {
+    @Environment(AppModel.self) private var model
+    @State private var status: VisualIndexStatus?
+
+    var body: some View {
+        @Bindable var model = model
+        Form {
+            Section {
+                Toggle("Search inside photos and videos", isOn: $model.settings.visualSearchEnabled)
+                Text("Lets ⌘F find things like “me standing on a road” or “beach in Gokarna”. Photos and video frames are "
+                     + "analysed on this Mac with Apple's MobileCLIP model and the Vision framework. Nothing is uploaded.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if model.settings.visualSearchEnabled {
+                Section("Index") {
+                    LabeledContent("Status", value: statusText)
+                    if let status {
+                        LabeledContent("Indexed", value: "\(status.indexedMedia.formatted()) files · \(status.frames.formatted()) frames")
+                        LabeledContent("Waiting", value: "\(status.pendingMedia.formatted()) files")
+                        if status.failedMedia > 0 { LabeledContent("Couldn't read", value: "\(status.failedMedia.formatted()) files") }
+                    }
+                    HStack {
+                        if model.visualIndexState != nil {
+                            Button("Pause Indexing") { model.cancelVisualIndex() }
+                        } else {
+                            Button("Index Now") { model.startVisualIndexIfEnabled() }
+                                .disabled(model.isScanning)
+                        }
+                    }
+                    Text("Indexing runs in the background after each scan and when a drive is connected. Files on drives that "
+                         + "aren't connected are indexed the next time they are.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .fixedSize(horizontal: false, vertical: true)
+        .task(id: model.visualIndexState?.done) { status = await model.visualIndexStatus() }
+    }
+
+    private var statusText: String {
+        if let s = model.visualIndexState { return "Indexing \(s.done.formatted()) of \(s.total.formatted())…" }
+        switch model.visualSearchStatus {
+        case .off: return "Starting…"
+        case .loading: return "Loading the model…"
+        case .ready(let frames): return "Ready · \(frames.formatted()) frames searchable"
+        case .modelsMissing: return "Model files missing (see mac_app/Models/README.md)"
+        case .failed(let message): return "Error: \(message)"
+        }
     }
 }

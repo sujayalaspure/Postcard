@@ -7,12 +7,14 @@ import TLELibrary
 public struct ScanStatusView: View {
     @Environment(AppModel.self) private var model
     @State private var showSummary = false
+    @State private var showIndexDetails = false
 
     public init() {}
 
     public var body: some View {
         HStack(spacing: 10) {
             if let naming = model.namingState, naming.isRunning { namingView(naming) }
+            if let indexing = model.visualIndexState { indexingView(indexing) }
             main
         }
         .onChange(of: model.scanState?.summary) { _, new in showSummary = new != nil }
@@ -80,6 +82,66 @@ public struct ScanStatusView: View {
             Button { model.stopNaming() } label: { Image(systemName: "stop.circle") }
                 .buttonStyle(.borderless)
                 .help("Stop naming places")
+        }
+    }
+
+    /// Tooltips must be constant: a `.help` whose text changes on every progress update is torn
+    /// down and re-shown (after the hover delay) each time, so it flickers. Live numbers live in
+    /// the popover instead, which updates in place.
+    private func indexingView(_ s: VisualIndexState) -> some View {
+        HStack(spacing: 6) {
+            Button { showIndexDetails.toggle() } label: {
+                HStack(spacing: 6) {
+                    ProgressView(value: Double(min(s.done, s.total)), total: Double(max(s.total, 1)))
+                        .frame(width: 60)
+                    Text("Indexing for search \(s.done.formatted())/\(s.total.formatted())")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Analysing photos and videos on this Mac so you can search for what's in them. Click for details.")
+            .popover(isPresented: $showIndexDetails, arrowEdge: .bottom) { indexDetails }
+            Button { model.cancelVisualIndex() } label: { Image(systemName: "pause.circle") }
+                .buttonStyle(.borderless)
+                .help("Pause indexing. It continues after the next scan, launch, or when a drive is connected.")
+        }
+    }
+
+    @ViewBuilder private var indexDetails: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Indexing for search", systemImage: "text.magnifyingglass").font(.headline)
+            Text("Photos and video frames are analysed on this Mac so ⌘F can find what's in them. Nothing is uploaded.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let s = model.visualIndexState {
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 5) {
+                    detailRow("Files", "\(s.done.formatted()) of \(s.total.formatted())")
+                    detailRow("Frames analysed", s.frames.formatted())
+                    if s.failed > 0 { detailRow("Couldn't read", s.failed.formatted()) }
+                    if s.filesPerSecond > 0 {
+                        detailRow("Speed", String(format: "%.1f files/s", s.filesPerSecond))
+                        detailRow("Time left", "about " + Self.eta(Double(max(0, s.total - s.done)) / s.filesPerSecond))
+                    }
+                }
+                .font(.callout.monospacedDigit())
+            } else {
+                Text("Done.").font(.callout)
+            }
+            HStack {
+                Spacer()
+                Button("Pause") { model.cancelVisualIndex(); showIndexDetails = false }
+                    .disabled(model.visualIndexState == nil)
+            }
+        }
+        .padding(16)
+        .frame(width: 300)
+    }
+
+    private func detailRow(_ title: String, _ value: String) -> some View {
+        GridRow {
+            Text(title).foregroundStyle(.secondary)
+            Text(value).gridColumnAlignment(.trailing)
         }
     }
 

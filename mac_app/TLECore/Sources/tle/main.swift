@@ -3,6 +3,8 @@
 //   tle scan <folder>...        scan folders into the library database
 //   tle compare <reference>     compare the library with the Python app's reference data
 //   tle bench <folder>          time extraction on a folder without touching the database
+//   tle index [folder]...       build the visual index (MobileCLIP + Vision) for natural-language search
+//   tle search "<query>"        natural-language search over photos and video frames
 //   tle mcp                     run the MCP server for AI agents over stdio
 //
 // All human-readable output goes to stderr so stdout stays clean (required for `tle mcp`,
@@ -16,6 +18,7 @@ import TLEMCP
 import TLEMetadata
 import TLEModels
 import TLEStore
+import TLEVision
 
 // MARK: - Helpers
 
@@ -51,7 +54,7 @@ struct TLE: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "tle",
         abstract: "Travel Location Extractor command-line tool.",
-        subcommands: [Scan.self, Compare.self, Bench.self, MCPCommand.self]
+        subcommands: [Scan.self, Compare.self, Bench.self, Index.self, Search.self, MCPCommand.self]
     )
 }
 
@@ -282,6 +285,6 @@ struct MCPCommand: AsyncParsableCommand {
                 renamePlace: { id, name in try store.renamePlace(id: id, name: name) })
             log("tle mcp: write tools offered (they work only while enabled in the app's Settings).")
         }
-        try await TravelMCPServer(queries: queries, additionalTools: writeTools).run()
+        try await TravelMCPServer(queries: queries, additionalTools: writeTools + visualTools(url: url)).run()
     }
 }

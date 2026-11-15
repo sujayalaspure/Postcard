@@ -1,0 +1,174 @@
+// Builds the visual index for natural-language search, separately from (and after) the GPS scan.
+//
+// Incremental: only media that are new, changed on disk, or indexed by another model/indexer
+// version are processed. Files on unplugged drives are skipped without a record, so they are
+// picked up when the drive is back. Cancelling keeps everything indexed so far.
+
+import Foundation
+import TLEModels
+import TLEStore
+import TLEVision
+
+public struct VisualIndexProgress: Sendable, Hashable {
+    public var total: Int
+    public var done: Int
+    public var frames: Int
+    public var failed: Int
+    public var offline: Int
+    public var currentPath: String?
+    public var filesPerSecond: Double
+}
+
+public struct VisualIndexSummary: Sendable, Hashable {
+    public var candidates: Int
+    public var indexed: Int
+    public var failed: Int
+    public var offline: Int
+    public var frames: Int
+    public var photoSeconds: Double
+    public var videoSeconds: Double
+    public var photos: Int
+    public var videos: Int
+    public var duration: Double
+    /// Path → error for files that could not be analysed (first few).
+    public var errors: [String: String]
+}
+
+public final class VisualIndexer: Sendable {
+    public let store: LibraryStore
+    public let analyzer: MediaAnalyzer
+    /// Files analysed at once. Decoding dominates; 2–4 suits a USB drive, more for an internal SSD.
+    public let concurrency: Int
+
+    public init(store: LibraryStore, analyzer: MediaAnalyzer, concurrency: Int = 4) {
+        self.store = store; self.analyzer = analyzer; self.concurrency = max(1, concurrency)
+    }
+
+    public var modelID: String { analyzer.model.files.modelID }
+
+    public func pending(folders: [String]? = nil) throws -> [VisualIndexCandidate] {
+        try store.visualIndexCandidates(model: modelID, underFolders: folders)
+    }
+
+    /// Indexes pending media. `limit` caps how many files are processed (useful for trying it out).
+    public func run(folders: [String]? = nil, limit: Int? = nil,
+                    progress: @escaping @Sendable (VisualIndexProgress) -> Void = { _ in }) async throws -> VisualIndexSummary {
+        let started = Date()
+        var candidates = try pending(folders: folders)
+        if let limit { candidates = Array(candidates.prefix(limit)) }
+
+        var summary = VisualIndexSummary(candidates: candidates.count, indexed: 0, failed: 0, offline: 0, frames: 0,
+                                         photoSeconds: 0, videoSeconds: 0, photos: 0, videos: 0, duration: 0, errors: [:])
+        var lastEmit = Date.distantPast
+        func emit(_ path: String?, force: Bool = false) {
+            let now = Date()
+            guard force || now.timeIntervalSince(lastEmit) > 0.25 else { return }
+            lastEmit = now
+            let done = summary.indexed + summary.failed + summary.offline
+            let elapsed = now.timeIntervalSince(started)
+            progress(VisualIndexProgress(total: candidates.count, done: done, frames: summary.frames,
+                                         failed: summary.failed, offline: summary.offline, currentPath: path,
+                                         filesPerSecond: elapsed > 0 ? Double(done) / elapsed : 0))
+        }
+
+        enum Outcome: Sendable {
+            case indexed(frames: Int, seconds: Double)
+            case failed(String)
+            case offline
+        }
+        let store = self.store, analyzer = self.analyzer, model = self.modelID
+
+        try await withThrowingTaskGroup(of: (VisualIndexCandidate, Outcome).self) { group in
+            var next = 0
+            func launch() {
+                guard next < candidates.count else { return }
+                let c = candidates[next]
+                next += 1
+                group.addTask {
+                    guard FileManager.default.fileExists(atPath: c.file.path) else { return (c, .offline) }
+                    let t0 = Date()
+                    do {
+                        let frames = try await analyzer.analyse(c.file)
+                        try store.saveVisualIndex(c, model: model, frames: frames)
+                        return (c, .indexed(frames: frames.count, seconds: Date().timeIntervalSince(t0)))
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        let message = String(describing: error)
+                        try store.saveVisualIndex(c, model: model, frames: [], error: message)
+                        return (c, .failed(message))
+                    }
+                }
+            }
+            for _ in 0..<concurrency { launch() }
+            while let (c, outcome) = try await group.next() {
+                switch outcome {
+                case .indexed(let frames, let seconds):
+                    summary.indexed += 1
+                    summary.frames += frames
+                    if c.file.kind == .video { summary.videos += 1; summary.videoSeconds += seconds }
+                    else { summary.photos += 1; summary.photoSeconds += seconds }
+                case .failed(let message):
+                    summary.failed += 1
+                    if summary.errors.count < 20 { summary.errors[c.file.path] = message }
+                case .offline:
+                    summary.offline += 1
+                }
+                emit(c.file.path)
+                try Task.checkCancellation()
+                launch()
+            }
+        }
+        emit(nil, force: true)
+        summary.duration = Date().timeIntervalSince(started)
+        return summary
+    }
+}
+
+/// Natural-language search over the visual index.
+public final class VisualSearchService: Sendable {
+    public struct Result: Sendable, Hashable {
+        public var media: MediaInfo
+        public var hit: FrameHit
+        public var tags: [SceneTag]
+    }
+
+    public let store: LibraryStore
+    public let model: ClipModel
+    public let index: FrameSearch
+
+    /// Loads every stored embedding for the model into memory.
+    public init(store: LibraryStore, model: ClipModel) throws {
+        self.store = store
+        self.model = model
+        self.index = FrameSearch(embeddings: try store.frameEmbeddings(model: model.files.modelID, dimension: model.dimension))
+    }
+
+    public var frameCount: Int { index.embeddings.count }
+
+    /// With `autoPerson`, a query that mentions a person ("me standing on a road") only matches
+    /// frames where Vision detected someone (see `QueryHints`).
+    public func search(_ query: String, limit: Int = 20, minScore: Float = 0,
+                       filter: FrameSearchFilter = FrameSearchFilter(), autoPerson: Bool = true) throws -> [Result] {
+        var filter = filter
+        if autoPerson && QueryHints.mentionsPerson(query) { filter.requirePerson = true }
+        let q = try model.embed(query: query)
+        // Ask for extra hits: Live Photo pairs (IMG_1234.HEIC + IMG_1234.MOV) collapse into one.
+        let hits = index.search(q, limit: limit * 2, minScore: minScore, filter: filter)
+        let info = try store.mediaInfo(ids: hits.map(\.mediaID))
+        var seen = Set<String>()
+        var results: [Result] = []
+        for hit in hits {
+            guard let media = info[hit.mediaID] else { continue }
+            guard seen.insert(Self.livePhotoKey(media.path)).inserted else { continue }
+            results.append(Result(media: media, hit: hit, tags: try store.frameTags(frameID: hit.frameID)))
+            if results.count == limit { break }
+        }
+        return results
+    }
+
+    /// Same folder and file name without extension: a Live Photo's still and its video.
+    static func livePhotoKey(_ path: String) -> String {
+        (path as NSString).deletingPathExtension.lowercased()
+    }
+}

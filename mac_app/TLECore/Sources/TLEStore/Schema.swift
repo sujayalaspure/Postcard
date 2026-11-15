@@ -5,7 +5,7 @@ import GRDB
 /// is set to the migration number inside the same transaction.
 public enum LibrarySchema {
     /// The schema version produced by the latest migration.
-    public static let currentVersion = 1
+    public static let currentVersion = 2
 
     static func makeMigrator() -> DatabaseMigrator {
         var migrator = DatabaseMigrator()
@@ -64,6 +64,41 @@ public enum LibrarySchema {
                 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
                 PRAGMA user_version = 1;
+                """)
+        }
+
+        // v2: visual index for natural-language search (frames, embeddings, scene tags).
+        migrator.registerMigration("v2") { db in
+            try db.execute(sql: """
+                CREATE TABLE visual_index (
+                  media_id         INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+                  size             INTEGER NOT NULL,
+                  mtime            REAL NOT NULL,
+                  model            TEXT NOT NULL,
+                  indexer_version  INTEGER NOT NULL,
+                  frame_count      INTEGER NOT NULL,
+                  error            TEXT,
+                  indexed_at       TEXT NOT NULL
+                );
+
+                CREATE TABLE media_frames (
+                  id         INTEGER PRIMARY KEY,
+                  media_id   INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+                  time_sec   REAL,
+                  people     INTEGER NOT NULL DEFAULT 0,
+                  embedding  BLOB NOT NULL
+                );
+                CREATE INDEX media_frames_media ON media_frames(media_id);
+
+                CREATE TABLE frame_tags (
+                  frame_id    INTEGER NOT NULL REFERENCES media_frames(id) ON DELETE CASCADE,
+                  label       TEXT NOT NULL,
+                  confidence  REAL NOT NULL,
+                  PRIMARY KEY (frame_id, label)
+                ) WITHOUT ROWID;
+                CREATE INDEX frame_tags_label ON frame_tags(label);
+
+                PRAGMA user_version = 2;
                 """)
         }
         return migrator

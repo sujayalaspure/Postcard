@@ -20,6 +20,9 @@ public struct AppSettings: Codable, Sendable, Hashable {
     /// `selectionZoomKm` kilometres around the place are visible.
     public var zoomOnSelect = false
     public var selectionZoomKm: Double = 50
+    /// Index photos and videos on this Mac (MobileCLIP + Vision) for searches like
+    /// "me standing on a road". Nothing leaves the Mac.
+    public var visualSearchEnabled = true
 
     public static let selectionZoomRange: ClosedRange<Double> = 1...1000
 
@@ -28,7 +31,7 @@ public struct AppSettings: Codable, Sendable, Hashable {
     public static let settingsKey = "app_settings"
 
     private enum CodingKeys: String, CodingKey {
-        case scan, geocodingEnabled, markerStyle, showRoute, zoomOnSelect, selectionZoomKm
+        case scan, geocodingEnabled, markerStyle, showRoute, zoomOnSelect, selectionZoomKm, visualSearchEnabled
     }
 
     /// Tolerant decoding: settings saved by older versions (missing keys) keep their values and
@@ -42,6 +45,7 @@ public struct AppSettings: Codable, Sendable, Hashable {
         showRoute = (try? c.decodeIfPresent(Bool.self, forKey: .showRoute)) ?? d.showRoute
         zoomOnSelect = (try? c.decodeIfPresent(Bool.self, forKey: .zoomOnSelect)) ?? d.zoomOnSelect
         selectionZoomKm = (try? c.decodeIfPresent(Double.self, forKey: .selectionZoomKm)) ?? d.selectionZoomKm
+        visualSearchEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .visualSearchEnabled)) ?? d.visualSearchEnabled
     }
 }
 

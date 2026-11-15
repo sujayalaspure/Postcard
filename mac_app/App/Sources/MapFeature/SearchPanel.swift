@@ -1,7 +1,9 @@
-// Spotlight-style global search over the map (⌘F): places, trips, dates and folders.
+// Spotlight-style global search over the map (⌘F): places, trips, dates, folders, and
+// "Moments": what is *in* photos and videos ("me standing on a road", "beach in Gokarna").
 // ↑/↓ move, Return opens, Esc closes.
 
 import AppCore
+import MomentsFeature
 import SwiftUI
 import TLEModels
 
@@ -9,6 +11,10 @@ public struct SearchPanel: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
     @State private var results: [SearchResult] = []
+    @State private var moments: [Moment] = []
+    @State private var momentQuery: MomentQuery?
+    @State private var momentsLoading = false
+    @State private var momentTask: Task<Void, Never>?
     @State private var highlighted = 0
     @FocusState private var focused: Bool
 
@@ -52,7 +58,13 @@ public struct SearchPanel: View {
             Image(systemName: "magnifyingglass")
                 .font(.title2)
                 .foregroundStyle(.secondary)
-            TextField("Search", text: $query, prompt: Text("Places, trips, dates (Dec 2024), folders…"))
+            // The default placeholder colour is vibrant: over the panel's material it blends with
+            // the map behind it and turns low-contrast (tinted by whatever is underneath). A plain
+            // colour with opacity isn't vibrant, so it reads the same over any map.
+            TextField("Search", text: $query, prompt: Text(model.visualSearchStatus.isReady
+                ? "Places, dates, or what's in a photo: “me on a road”…"
+                : "Places, trips, dates (Dec 2024), folders…")
+                .foregroundColor(Color.primary.opacity(0.5)))
                 .textFieldStyle(.plain)
                 .font(.title2)
                 .focused($focused)
@@ -69,11 +81,14 @@ public struct SearchPanel: View {
 
     @ViewBuilder
     private var resultsList: some View {
-        if results.isEmpty {
-            Text("No matches for “\(query)”")
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
+        if results.isEmpty && moments.isEmpty {
+            HStack(spacing: 8) {
+                if momentsLoading { ProgressView().controlSize(.small) }
+                Text(momentsLoading ? "Looking inside photos and videos…" : "No matches for “\(query)”")
+            }
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -89,15 +104,21 @@ public struct SearchPanel: View {
                                             .onHover { if $0 { highlighted = item.index } }
                                     }
                                 } header: {
-                                    Text(kind.rawValue.uppercased())
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 16)
-                                        .padding(.top, 8)
-                                        .padding(.bottom, 2)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(.regularMaterial)
+                                    sectionHeader(kind.rawValue.uppercased())
                                 }
+                            }
+                        }
+                        if !moments.isEmpty {
+                            Section {
+                                ForEach(Array(moments.enumerated()), id: \.element.id) { offset, moment in
+                                    let index = results.count + offset
+                                    momentRow(moment, isHighlighted: index == highlighted)
+                                        .id(index)
+                                        .onTapGesture { model.play(moments, at: offset) }
+                                        .onHover { if $0 { highlighted = index } }
+                                }
+                            } header: {
+                                sectionHeader("MOMENTS" + (momentQuery?.scope.map { " · \($0.uppercased())" } ?? ""))
                             }
                         }
                     }
@@ -109,6 +130,42 @@ public struct SearchPanel: View {
                 }
             }
         }
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.regularMaterial)
+    }
+
+    private func momentRow(_ m: Moment, isHighlighted: Bool) -> some View {
+        var details: [String] = []
+        if let c = m.captured { details.append(MonthFormat.day(c)) }
+        if let p = m.placeName { details.append(p) }
+        if let t = m.timeSec, m.moments.count > 1 { details.append("\(m.moments.count) moments from \(Moment.clock(t))") }
+        else if !m.tags.isEmpty { details.append(m.tags.prefix(3).joined(separator: ", ")) }
+        return HStack(spacing: 12) {
+            MomentThumbnail(moment: m)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(m.fileName).font(.body.weight(.medium)).lineLimit(1)
+                Text(details.joined(separator: " · ")).font(.caption).lineLimit(1)
+                    .foregroundStyle(isHighlighted ? .white.opacity(0.85) : .secondary)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: m.isVideo ? "play.circle.fill" : "photo")
+                .foregroundStyle(isHighlighted ? .white.opacity(0.85) : .secondary)
+        }
+        .foregroundStyle(isHighlighted ? .white : .primary)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(isHighlighted ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.horizontal, 6)
+        .contentShape(Rectangle())
     }
 
     private func row(_ result: SearchResult, isHighlighted: Bool) -> some View {
@@ -149,15 +206,41 @@ public struct SearchPanel: View {
     private func refresh() {
         results = model.search(query)
         highlighted = 0
+        refreshMoments()
+    }
+
+    /// Visual search is slower than the text search (~50 ms plus a model call), so it runs
+    /// after a short pause in typing and fills in below the other results.
+    private func refreshMoments() {
+        momentTask?.cancel()
+        let text = query
+        guard model.visualSearchStatus.isReady, text.trimmingCharacters(in: .whitespaces).count >= 3 else {
+            moments = []; momentQuery = nil; momentsLoading = false
+            return
+        }
+        momentsLoading = true
+        momentTask = Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            let found = await model.searchMoments(text)
+            guard !Task.isCancelled, text == query else { return }
+            moments = found.moments
+            momentQuery = found.query
+            momentsLoading = false
+        }
     }
 
     private func move(_ delta: Int) {
-        let count = results.count
+        let count = results.count + moments.count
         guard count > 0 else { return }
         highlighted = (highlighted + delta + count) % count
     }
 
     private func openHighlighted() {
+        if highlighted >= results.count {
+            model.play(moments, at: highlighted - results.count)
+            return
+        }
         guard let item = indexed.first(where: { $0.index == highlighted }) else { return }
         model.open(item.result)
     }

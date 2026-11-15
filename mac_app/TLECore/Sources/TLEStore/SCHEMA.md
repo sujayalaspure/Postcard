@@ -1,7 +1,7 @@
 # Travel Location Extractor: database schema
 
 File: `~/Library/Application Support/Travel Location Extractor/library.sqlite` (SQLite, WAL mode).
-Schema version: `PRAGMA user_version` (currently **1**). It changes only through numbered migrations.
+Schema version: `PRAGMA user_version` (currently **2**). It changes only through numbered migrations.
 Open it read-only; the app is the only writer. Column names are plain snake_case.
 
 Conventions:
@@ -94,10 +94,48 @@ One row per photo or video file with its extracted GPS and capture time (the per
 
 `key TEXT PRIMARY KEY`, `value TEXT` (JSON). App preferences; not interesting for queries.
 
+## Table `visual_index`
+
+One row per media file the visual indexer (`tle index`) has processed, for natural-language search.
+A file is re-indexed when its size/mtime no longer match, or the model/indexer version changes.
+
+| column | type | meaning |
+| --- | --- | --- |
+| media_id | INTEGER PK | FK `media(id)`, deleted with the media row |
+| size, mtime | INTEGER, REAL | the file's size and mtime when it was indexed |
+| model | TEXT | embedding model, e.g. `mobileclip-s0` |
+| indexer_version | INTEGER | version of the sampling/tagging rules |
+| frame_count | INTEGER | rows in `media_frames` for this file (0 when it failed) |
+| error | TEXT | why analysis failed, NULL on success |
+| indexed_at | TEXT | UTC ISO 8601 |
+
+## Table `media_frames`
+
+Analysed frames: one per photo, one every ~2 s per video with near-duplicate frames dropped.
+
+| column | type | meaning |
+| --- | --- | --- |
+| id | INTEGER PK | |
+| media_id | INTEGER | FK `media(id)`, deleted with the media row |
+| time_sec | REAL | seconds from the start of the video; NULL for photos |
+| people | INTEGER | people detected in the frame (Vision) |
+| embedding | BLOB | 512 little-endian float16 values, unit length (MobileCLIP image embedding). Not useful from SQL; `tle search` compares it with the embedded query text |
+
+## Table `frame_tags`
+
+Scene labels from Vision's image classifier (about 1,300 labels such as `road`, `beach`, `mountain`,
+`sunset_sunrise`, `people`), confidence ≥ 0.25, at most 10 per frame. Primary key `(frame_id, label)`.
+
+| column | type | meaning |
+| --- | --- | --- |
+| frame_id | INTEGER | FK `media_frames(id)` |
+| label | TEXT | Vision label identifier, lowercase with underscores |
+| confidence | REAL | 0...1 |
+
 ## Indexes
 
 `media(path)` unique, `media(folder_id)`, `media(place_id)`, `media(captured_local)`,
-`media(lat, lon)`, `places(cluster_id, month)` unique, `places(month)`, `places(first_captured)`.
+`media(lat, lon)`, `places(cluster_id, month)` unique, `places(month)`, `places(first_captured)`, `media_frames(media_id)`, `frame_tags(label)`.
 
 ## Example queries
 
@@ -144,6 +182,14 @@ Files without any location:
 
 ```sql
 SELECT path, captured_at FROM media WHERE lat IS NULL ORDER BY captured_local LIMIT 100;
+```
+
+Videos with a beach scene, and the moment it appears:
+
+```sql
+SELECT m.path, f.time_sec, t.confidence FROM frame_tags t
+JOIN media_frames f ON f.id = t.frame_id JOIN media m ON m.id = f.media_id
+WHERE t.label = 'beach' AND m.kind = 'video' ORDER BY t.confidence DESC LIMIT 50;
 ```
 
 Prefer the typed tools (`list_places`, `search_media`, `trip_timeline`, ...) when they fit; use SQL for the rest.

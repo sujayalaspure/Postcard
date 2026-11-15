@@ -37,6 +37,19 @@ cp "$TLE_BIN" "$APP/Contents/MacOS/tle"
 # App icon (regenerate with: swift Scripts/make_icon.swift)
 cp "$APP_PKG/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 
+# On-device models for natural-language search (~110 MB, git-ignored; see Models/README.md).
+# Without them the app still works; search inside photos and videos is just unavailable.
+MODELS="$ROOT/Models"
+if [[ -d "$MODELS/mobileclip_s0_image.mlpackage" && -d "$MODELS/mobileclip_s0_text.mlpackage" \
+      && -f "$MODELS/vocab.json" && -f "$MODELS/merges.txt" ]]; then
+    mkdir -p "$APP/Contents/Resources/Models"
+    cp -R "$MODELS/mobileclip_s0_image.mlpackage" "$MODELS/mobileclip_s0_text.mlpackage" \
+          "$MODELS/vocab.json" "$MODELS/merges.txt" "$APP/Contents/Resources/Models/"
+else
+    echo "warning: MobileCLIP models not found in $MODELS; search inside photos/videos will be unavailable."
+    echo "         Download them with the commands in Models/README.md."
+fi
+
 # SwiftPM resource bundles (e.g. TLECore's SCHEMA.md) must sit next to the executable's bundle resources.
 BIN_DIR="$(dirname "$BIN")"
 for bundle in "$BIN_DIR"/*.bundle; do

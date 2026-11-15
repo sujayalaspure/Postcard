@@ -383,3 +383,27 @@ func makeWritable() -> (TravelMCPServer, WriteSwitch) {
         #expect(sw.renamed.isEmpty)
     }
 }
+
+@Suite struct VisualToolTests {
+    final class Box: @unchecked Sendable { var request: TravelMCPVisualTools.Request? }
+
+    @Test func findMomentsPassesArgumentsAndReturnsHits() async {
+        let seen = Box()
+        let tools = TravelMCPVisualTools.tools { request in
+            seen.request = request
+            return [TravelMCPVisualTools.Hit(path: "/v/a.mov", kind: "video", score: 0.3, timeSec: 5, moments: [5, 7],
+                                             captured: "2025-05-03T10:00:00", placeId: 1, placeName: "Hampi", people: 1, tags: ["road"])]
+        }
+        let s = TravelMCPServer(queries: FakeLibrary(), additionalTools: tools)
+        let r = await s.callTool(name: "find_moments", arguments: [
+            "query": "person on a road", "limit": 5, "kind": "video", "from": "2025-05-01", "person": true,
+        ])
+        #expect(r.isError != true)
+        #expect(text(r).contains("\"timeSec\" : 5"))
+        #expect(seen.request?.query == "person on a road" && seen.request?.limit == 5 && seen.request?.kind == .video)
+        #expect(seen.request?.from == "2025-05-01" && seen.request?.personOnly == true)
+
+        let missing = await s.callTool(name: "find_moments", arguments: [:])
+        #expect(missing.isError == true)
+    }
+}
