@@ -24,7 +24,8 @@ public struct FoldersSection: View {
                 .padding(.vertical, 4)
             } else {
                 ForEach(model.folders, id: \.path) { folder in
-                    FolderRow(folder: folder)
+                    FolderRow(folder: folder, index: model.settings.visualSearchEnabled ? model.folderIndexCounts[folder.path] : nil,
+                              isIndexing: model.visualIndexState != nil)
                         .contextMenu { menu(for: folder) }
                 }
             }
@@ -88,6 +89,8 @@ public struct FoldersSection: View {
 
 private struct FolderRow: View {
     let folder: FolderStatus
+    let index: FolderIndexCount?
+    let isIndexing: Bool
 
     var body: some View {
         HStack(spacing: 8) {
@@ -102,6 +105,7 @@ private struct FolderRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                if let index, index.total > 0 { indexLine(index) }
             }
             Spacer(minLength: 4)
             VStack(alignment: .trailing, spacing: 1) {
@@ -118,6 +122,28 @@ private struct FolderRow: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// "Search: ready" / "Search: indexing 1,240 of 13,780" / "Search: waiting for drive".
+    @ViewBuilder private func indexLine(_ c: FolderIndexCount) -> some View {
+        HStack(spacing: 4) {
+            if c.isComplete {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                Text("Search: ready")
+            } else {
+                ProgressView(value: Double(c.indexed), total: Double(c.total))
+                    .progressViewStyle(.circular)
+                    .controlSize(.mini)
+                    .frame(width: 10, height: 10)
+                    .scaleEffect(0.7)
+                Text(!folder.isOnline ? "Search: waiting for drive"
+                     : isIndexing ? "Search: indexing \(c.indexed.formatted()) of \(c.total.formatted())"
+                     : "Search: \(c.indexed.formatted()) of \(c.total.formatted()) indexed")
+            }
+        }
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+    }
+
     private var subtitle: String {
         var parts: [String] = []
         if let v = folder.volumeName, !v.isEmpty { parts.append(v) }
@@ -129,7 +155,12 @@ private struct FolderRow: View {
     }
 
     private var helpText: String {
-        folder.path + (folder.isOnline ? "" : "\nThe drive is not connected. Its places stay on the map.")
+        var text = folder.path + (folder.isOnline ? "" : "\nThe drive is not connected. Its places stay on the map.")
+        if let index, index.total > 0 {
+            text += "\nSearch index: \(index.indexed.formatted()) of \(index.total.formatted()) photos and videos"
+            if !index.isComplete && !folder.isOnline { text += " (the rest are indexed when the drive is connected)" }
+        }
+        return text
     }
 }
 

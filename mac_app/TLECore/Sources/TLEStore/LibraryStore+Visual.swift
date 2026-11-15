@@ -129,6 +129,25 @@ extension LibraryStore {
         return try pool.read { Set(try Int64.fetchAll($0, sql: sql, arguments: StatementArguments(args))) }
     }
 
+    /// Per library folder: how many media it has and how many are indexed by `model` (failed
+    /// files count as indexed: there's nothing more to do for them). Keyed by folder path.
+    public func visualIndexCounts(model: String, indexerVersion: Int = currentVisualIndexerVersion) throws -> [String: (total: Int, indexed: Int)] {
+        try pool.read { db in
+            var result: [String: (total: Int, indexed: Int)] = [:]
+            for row in try Row.fetchAll(db, sql: """
+                SELECT f.path, COUNT(m.id) AS total,
+                       SUM(v.media_id IS NOT NULL AND v.size = m.size AND v.mtime = m.mtime
+                           AND v.model = ? AND v.indexer_version >= ?) AS indexed
+                FROM folders f JOIN media m ON m.folder_id = f.id
+                LEFT JOIN visual_index v ON v.media_id = m.id
+                GROUP BY f.id
+                """, arguments: [model, indexerVersion]) {
+                result[row["path"]] = (row["total"], row["indexed"] ?? 0)
+            }
+            return result
+        }
+    }
+
     /// Scene tags of one frame (strongest first).
     public func frameTags(frameID: Int64) throws -> [SceneTag] {
         try pool.read { db in

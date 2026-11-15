@@ -75,7 +75,7 @@ public struct MomentPlayerView: View {
                                    description: Text("Connect the drive with \(moment.fileName) to view it."))
                 .foregroundStyle(.white)
         } else if moment.isVideo {
-            VideoPlayer(player: player)
+            PlayerView(player: player)
         } else if let photo {
             Image(nsImage: photo).resizable().scaledToFit()
         } else {
@@ -155,5 +155,24 @@ public struct MomentPlayerView: View {
         let t = CMTime(seconds: max(0, seconds - 1), preferredTimescale: 600)
         await player.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero)
         player.play()
+    }
+}
+
+/// AppKit's AVPlayerView. SwiftUI's `VideoPlayer` crashes on load in a SwiftPM-built app on
+/// macOS 27 (fatal error initialising its metadata in _AVKit_SwiftUI), so it isn't used.
+private struct PlayerView: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.player = player
+        view.controlsStyle = .inline
+        view.showsFullScreenToggleButton = true
+        view.videoGravity = .resizeAspect
+        return view
+    }
+
+    func updateNSView(_ view: AVPlayerView, context: Context) {
+        if view.player !== player { view.player = player }
     }
 }

@@ -113,6 +113,8 @@ public final class AppModel {
     /// Background indexing progress; nil when idle.
     public internal(set) var visualIndexState: VisualIndexState?
     public internal(set) var visualSearchStatus: VisualSearchStatus = .off
+    /// Folder path → search-index progress (sidebar).
+    public internal(set) var folderIndexCounts: [String: FolderIndexCount] = [:]
     /// The moment player sheet (a search result being played).
     public var momentPlayback: MomentPlayback?
     @ObservationIgnored var visualIndexTask: Task<Void, Never>?
@@ -286,6 +288,7 @@ public final class AppModel {
             folders = libraryStatus?.folders ?? []
             availableYears = Array(Set(places.compactMap { Int($0.month.prefix(4)) })).sorted()
             if let id = selectedPlaceID, !places.contains(where: { $0.id == id }) { selectedPlaceID = nil }
+            Task { await refreshFolderIndexCounts() }
         } catch {
             alertMessage = "Could not read the library: \(error.localizedDescription)"
         }

@@ -63,6 +63,13 @@ public struct VisualIndexState: Sendable, Hashable {
     public var filesPerSecond: Double
 }
 
+/// Search-index progress of one library folder, for the sidebar.
+public struct FolderIndexCount: Sendable, Hashable {
+    public var total: Int
+    public var indexed: Int
+    public var isComplete: Bool { indexed >= total }
+}
+
 /// Whether natural-language search can run right now.
 public enum VisualSearchStatus: Sendable, Hashable {
     case off
@@ -207,8 +214,12 @@ extension AppModel {
                 _ = try? await indexer.run { continuation.yield($0) }
             }
             await withTaskCancellationHandler {
-                var lastRefresh = 0
+                var lastRefresh = 0, lastCounts = 0
                 for await p in updates {
+                    if p.done - lastCounts >= 10 {        // sidebar folder progress
+                        lastCounts = p.done
+                        await self.refreshFolderIndexCounts()
+                    }
                     // Offline files are skipped, so count them out of the total.
                     self.visualIndexState = VisualIndexState(done: p.done - p.offline, total: max(pending, p.done - p.offline),
                                                              frames: p.frames, failed: p.failed, filesPerSecond: p.filesPerSecond)
@@ -221,6 +232,7 @@ extension AppModel {
                 work.cancel()
             }
             await self.refreshVisualSearch()
+            await self.refreshFolderIndexCounts()
         }
     }
 
@@ -245,6 +257,14 @@ extension AppModel {
         guard let store else { return nil }
         let modelID = ClipModelFiles(directory: URL(fileURLWithPath: "/"), variant: ClipModelFiles.defaultVariant).modelID
         return await Task.detached(priority: .utility) { try? store.visualIndexStatus(model: modelID) }.value
+    }
+
+    /// Re-reads per-folder index counts (cheap: one grouped query).
+    public func refreshFolderIndexCounts() async {
+        guard let store else { return }
+        let modelID = ClipModelFiles(directory: URL(fileURLWithPath: "/"), variant: ClipModelFiles.defaultVariant).modelID
+        let counts = await Task.detached(priority: .utility) { (try? store.visualIndexCounts(model: modelID)) ?? [:] }.value
+        folderIndexCounts = counts.mapValues { FolderIndexCount(total: $0.total, indexed: $0.indexed) }
     }
 
     /// Searches inside photos and videos. Returns [] when the feature is off, not ready, or the

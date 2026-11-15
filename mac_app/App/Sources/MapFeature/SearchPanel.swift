@@ -35,7 +35,14 @@ public struct SearchPanel: View {
                 }
             }
             .frame(width: 600)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            // Material alone takes on the map's colours (a dark map made the light-mode panel look
+            // dark, so text meant for a light panel had no contrast). The window colour on top keeps
+            // a hint of blur but makes the panel match the system appearance over any map.
+            .background {
+                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.regularMaterial)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color(nsColor: .windowBackgroundColor).opacity(0.88))
+            }
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(.separator, lineWidth: 0.5))
             .shadow(color: .black.opacity(0.25), radius: 24, y: 10)
             .padding(.top, 70)
@@ -58,17 +65,25 @@ public struct SearchPanel: View {
             Image(systemName: "magnifyingglass")
                 .font(.title2)
                 .foregroundStyle(.secondary)
-            // The default placeholder colour is vibrant: over the panel's material it blends with
-            // the map behind it and turns low-contrast (tinted by whatever is underneath). A plain
-            // colour with opacity isn't vibrant, so it reads the same over any map.
-            TextField("Search", text: $query, prompt: Text(model.visualSearchStatus.isReady
-                ? "Places, dates, or what's in a photo: “me on a road”…"
-                : "Places, trips, dates (Dec 2024), folders…")
-                .foregroundColor(Color.primary.opacity(0.5)))
+            // macOS ignores styling on a TextField's prompt and draws its own vibrant placeholder,
+            // which blends with the map behind the panel and becomes unreadable. So the field has
+            // no prompt and the placeholder is a plain Text drawn behind it.
+            TextField("Search", text: $query, prompt: Text(""))
                 .textFieldStyle(.plain)
                 .font(.title2)
                 .focused($focused)
                 .onSubmit(openHighlighted)
+                .background(alignment: .leading) {
+                    if query.isEmpty {
+                        Text(model.visualSearchStatus.isReady
+                             ? "Places, dates, or what's in a photo: “me on a road”…"
+                             : "Places, trips, dates (Dec 2024), folders…")
+                            .font(.title2)
+                            .foregroundStyle(Color.primary.opacity(0.45))
+                            .lineLimit(1)
+                            .allowsHitTesting(false)
+                    }
+                }
             if !query.isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.borderless)

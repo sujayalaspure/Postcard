@@ -413,6 +413,8 @@ func seededStore() throws -> (LibraryStore, LibraryQueries, URL) {
         #expect(try store.frameTags(frameID: e.frameIDs[0]).map(\.label) == ["road", "sky"])
         #expect(try store.frameEmbeddings(model: model, dimension: 512).count == 0)   // wrong size skipped
 
+        let counts = try store.visualIndexCounts(model: model)
+        #expect(counts["/lib/trip"]?.total == 6 && counts["/lib/trip"]?.indexed == 2)
         let status = try store.visualIndexStatus(model: model)
         #expect(status.indexedMedia == 1 && status.failedMedia == 1 && status.frames == 2 && status.pendingMedia == 4)
 
