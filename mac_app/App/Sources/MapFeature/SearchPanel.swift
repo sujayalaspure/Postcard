@@ -3,6 +3,7 @@
 // ↑/↓ move, Return opens, Esc closes.
 
 import AppCore
+import AppKit
 import MomentsFeature
 import SwiftUI
 import TLEModels
@@ -16,6 +17,7 @@ public struct SearchPanel: View {
     @State private var momentsLoading = false
     @State private var momentTask: Task<Void, Never>?
     @State private var highlighted = 0
+    @State private var keyMonitor: Any?
     @FocusState private var focused: Bool
 
     public init() {}
@@ -53,9 +55,10 @@ public struct SearchPanel: View {
             refresh()
         }
         .onChange(of: query) { _, _ in refresh() }
-        .onKeyPress(.downArrow) { move(1); return .handled }
-        .onKeyPress(.upArrow) { move(-1); return .handled }
-        .onKeyPress(.escape) { model.showSearch = false; return .handled }
+        // The focused text field's editor eats ↑/↓ (it moves the cursor) before SwiftUI's
+        // onKeyPress sees them, so arrows and Esc are taken from a local key monitor instead.
+        .onAppear { startKeyMonitor() }
+        .onDisappear { stopKeyMonitor() }
     }
 
     // MARK: Pieces
@@ -243,6 +246,24 @@ public struct SearchPanel: View {
             momentQuery = found.query
             momentsLoading = false
         }
+    }
+
+    private func startKeyMonitor() {
+        stopKeyMonitor()
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty else { return event }
+            switch event.keyCode {
+            case 125: move(1); return nil                        // ↓
+            case 126: move(-1); return nil                       // ↑
+            case 53: model.showSearch = false; return nil        // Esc
+            default: return event
+            }
+        }
+    }
+
+    private func stopKeyMonitor() {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
     }
 
     private func move(_ delta: Int) {

@@ -124,7 +124,7 @@ public struct MapScreen: View {
                                      onKey: { player.handleKey($0) })
             }
             .background {
-                ScrollZoomCatcher { point, factor in
+                ScrollZoomCatcher(isEnabled: !model.showSearch) { point, factor in
                     guard let current = camera else { return }
                     player.userInteracted()
                     let anchor = proxy.convert(point, from: .local)

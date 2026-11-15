@@ -11,16 +11,21 @@ import SwiftUI
 struct ScrollZoomCatcher: NSViewRepresentable {
     /// Called with the cursor position (SwiftUI-style local coordinates, y down) and a zoom
     /// factor (< 1 zooms in, > 1 zooms out).
+    /// Off while something sits on top of the map (e.g. the ⌘F panel), so its scroll views
+    /// get the scroll events instead of the map zooming underneath.
+    var isEnabled = true
     var onZoom: (CGPoint, Double) -> Void
 
     func makeNSView(context: Context) -> CatcherView {
         let view = CatcherView()
         view.onZoom = onZoom
+        view.isEnabled = isEnabled
         return view
     }
 
     func updateNSView(_ view: CatcherView, context: Context) {
         view.onZoom = onZoom
+        view.isEnabled = isEnabled
     }
 
     static func dismantleNSView(_ view: CatcherView, coordinator: ()) {
@@ -29,6 +34,7 @@ struct ScrollZoomCatcher: NSViewRepresentable {
 
     final class CatcherView: NSView {
         var onZoom: ((CGPoint, Double) -> Void)?
+        var isEnabled = true
         private var monitor: Any?
 
         override var isFlipped: Bool { true }                      // y down, like SwiftUI
@@ -39,7 +45,7 @@ struct ScrollZoomCatcher: NSViewRepresentable {
             stopMonitoring()
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-                guard let self, let window = self.window, event.window === window else { return event }
+                guard let self, self.isEnabled, let window = self.window, event.window === window else { return event }
                 let point = self.convert(event.locationInWindow, from: nil)
                 guard self.bounds.contains(point) else { return event }
                 // Ignore the momentum tail of a trackpad flick to avoid overshooting.
