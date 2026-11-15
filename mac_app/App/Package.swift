@@ -31,7 +31,8 @@ let package = Package(
                 .product(name: "TLEStore", package: "TLECore"),
                 .product(name: "TLELibrary", package: "TLECore"),
                 .product(name: "TLEVision", package: "TLECore"),
-            ]
+            ],
+            resources: [.copy("Resources/BuyMeACoffeeQR.png")]
         ),
         .target(name: "MomentsFeature", dependencies: ["AppCore", .product(name: "TLEModels", package: "TLECore")]),
         .target(name: "MapFeature", dependencies: ["AppCore", "MomentsFeature", .product(name: "TLEModels", package: "TLECore")]),

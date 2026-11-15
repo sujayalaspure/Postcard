@@ -97,6 +97,9 @@ public final class AppModel {
     public var showStats = false
     /// Shows the year recap poster sheet (RecapFeature).
     public var showRecapPoster = false
+    /// About sheet (who built the app) and the privacy & safety FAQ.
+    public var showAbout = false
+    public var showFAQ = false
     /// Shows the global search panel (⌘F).
     public var showSearch = false
     /// Folder → places index for search, built on demand (`loadFolderIndex`).

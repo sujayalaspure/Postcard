@@ -53,6 +53,21 @@ struct ContentView: View {
                 Section("Filter") { FiltersView() }
             }
             .listStyle(.sidebar)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    Divider()
+                    Button { model.showAbout = true } label: {
+                        Label("About & Privacy", systemImage: "info.circle")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help("Who built the app, and the privacy & safety FAQ")
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                }
+            }
             .dropDestination(for: URL.self) { urls, _ in
                 let folders = urls.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
                 guard !folders.isEmpty, !model.isScanning else { return false }
@@ -112,6 +127,14 @@ struct ContentView: View {
         .sheet(isPresented: $model.showRecapPoster) {
             RecapPosterView().environment(model)
         }
+        .sheet(isPresented: $model.showAbout) {
+            AboutView(onShowFAQ: { model.showAbout = false; model.showFAQ = true },
+                      onDone: { model.showAbout = false })
+                .frame(width: 380)
+        }
+        .sheet(isPresented: $model.showFAQ) {
+            FAQView(onDone: { model.showFAQ = false })
+        }
         .sheet(item: $model.momentPlayback) { playback in
             MomentPlayerView(playback: playback).environment(model)
         }
@@ -128,6 +151,13 @@ struct AppCommands: Commands {
     let model: AppModel
 
     var body: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            Button("About Travel Location Extractor") { model.showAbout = true }
+        }
+        CommandGroup(replacing: .help) {
+            Button("Privacy & Safety FAQ") { model.showFAQ = true }
+            Button("Built by \(Credits.author) on Instagram") { NSWorkspace.shared.open(Credits.instagram) }
+        }
         CommandGroup(replacing: .newItem) {
             Button("Add Folder…") { model.presentAddFolderPanel() }
                 .keyboardShortcut("o")

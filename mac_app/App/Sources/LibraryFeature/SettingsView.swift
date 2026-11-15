@@ -1,4 +1,5 @@
 import AppCore
+import AppKit
 import SwiftUI
 import TLEModels
 
@@ -14,6 +15,7 @@ public struct SettingsView: View {
             SearchTab().tabItem { Label("Search", systemImage: "text.magnifyingglass") }
             LibraryTab().tabItem { Label("Library", systemImage: "externaldrive") }
             AgentsTab().tabItem { Label("AI Agents", systemImage: "sparkles") }
+            AboutTab().tabItem { Label("About", systemImage: "person.crop.circle") }
         }
         .frame(width: 480)
         .scenePadding()
@@ -216,5 +218,14 @@ private struct SearchTab: View {
         case .modelsMissing: return "Model files missing (see mac_app/Models/README.md)"
         case .failed(let message): return "Error: \(message)"
         }
+    }
+}
+
+private struct AboutTab: View {
+    @State private var showFAQ = false
+
+    var body: some View {
+        AboutView(onShowFAQ: { showFAQ = true })
+            .sheet(isPresented: $showFAQ) { FAQView(onDone: { showFAQ = false }) }
     }
 }

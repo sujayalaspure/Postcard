@@ -75,7 +75,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>LSApplicationCategoryType</key><string>public.app-category.photography</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
-    <key>NSHumanReadableCopyright</key><string>Personal use</string>
+    <key>NSHumanReadableCopyright</key><string>© 2026 Sujay Alaspure</string>
     <key>NSMicrophoneUsageDescription</key><string>The microphone is used only while you dictate a note.</string>
     <key>NSSpeechRecognitionUsageDescription</key><string>Speech recognition turns your dictation into note text.</string>
 </dict>
