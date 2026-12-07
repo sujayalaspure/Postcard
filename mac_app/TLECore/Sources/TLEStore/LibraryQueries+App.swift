@@ -30,10 +30,13 @@ extension LibraryQueries {
 public struct TimelinePoint: Sendable, Hashable {
     public var placeID: Int64
     public var capturedLocal: String    // "YYYY-MM-DDTHH:MM:SS"
+    /// Absolute media path (manual trips pick their photos by folder).
+    public var path: String
 
-    public init(placeID: Int64, capturedLocal: String) {
+    public init(placeID: Int64, capturedLocal: String, path: String = "") {
         self.placeID = placeID
         self.capturedLocal = capturedLocal
+        self.path = path
     }
 }
 
@@ -43,10 +46,10 @@ extension LibraryQueries {
     public func visitTimeline() throws -> [TimelinePoint] {
         try readPool.read { db in
             try Row.fetchAll(db, sql: """
-                SELECT place_id, captured_local FROM media
+                SELECT place_id, captured_local, path FROM media
                 WHERE place_id IS NOT NULL AND captured_local IS NOT NULL
                 ORDER BY captured_local, path
-                """).map { TimelinePoint(placeID: $0["place_id"], capturedLocal: $0["captured_local"]) }
+                """).map { TimelinePoint(placeID: $0["place_id"], capturedLocal: $0["captured_local"], path: $0["path"]) }
         }
     }
 }

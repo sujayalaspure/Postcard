@@ -12,11 +12,15 @@ public struct TripsPanel: View {
     @State private var editingTripID: String?
     @State private var draft = ""
     @FocusState private var fieldFocused: Bool
+    @State private var showNewTrip = false
+    @State private var pendingDeletion: Trip?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init() {}
 
     public var body: some View {
-        let trips = visibleTrips
+        let names = model.places.reduce(into: [Int64: String]()) { $0[$1.id] = $1.name }
+        let trips = visibleTrips(names: names)
         VStack(spacing: 0) {
             header(total: model.trips.count)
             Divider()
@@ -28,13 +32,15 @@ public struct TripsPanel: View {
                         ? "No trips in the current year/month filter."
                         : "Trips appear when photos at two or more places are taken within 36 hours of each other.")
                 )
+                .frame(maxHeight: .infinity)
             } else if trips.isEmpty {
                 ContentUnavailableView.search(text: search)
+                    .frame(maxHeight: .infinity)
             } else {
                 List(selection: Binding(get: { model.selectedTripID },
                                         set: { id in model.focusTrip(model.trips.first { $0.id == id }) })) {
                     ForEach(trips) { trip in
-                        row(trip)
+                        row(trip, route: routeSummary(trip, names: names))
                             .tag(trip.id)
                             .contextMenu {
                                 Button("Rename…") { startEditing(trip) }
@@ -47,13 +53,29 @@ public struct TripsPanel: View {
                                 Divider()
                                 Button("Show on Map") { model.focusTrip(trip) }
                                 Button("Play Trip", systemImage: "play.fill") { PlaybackRequests.shared.play(trip) }
+                                if let folder = trip.folder {
+                                    Button("Show Folder in Finder") {
+                                        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: folder)
+                                    }
+                                    Divider()
+                                    Button("Delete Trip…", role: .destructive) { pendingDeletion = trip }
+                                }
                             }
                     }
                 }
                 .listStyle(.inset)
+                .animation(.ui(reduceMotion), value: trips.map(\.id))
             }
         }
         .frame(minWidth: 300)
+        .sheet(isPresented: $showNewTrip) { NewTripSheet() }
+        .confirmationDialog("Delete \u{201C}\(pendingDeletion?.displayTitle ?? "")\u{201D}?",
+                            isPresented: Binding(get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }),
+                            presenting: pendingDeletion) { trip in
+            Button("Delete Trip", role: .destructive) { model.deleteTrip(trip) }
+        } message: { _ in
+            Text("The trip, its note and cover are removed. Your photos are not touched.")
+        }
     }
 
     // MARK: Pieces
@@ -65,9 +87,19 @@ public struct TripsPanel: View {
                     .font(.headline)
                 Text("\(total)")
                     .font(.caption.weight(.semibold)).monospacedDigit()
+                    .contentTransition(.numericText())
+                    .animation(.ui(reduceMotion), value: total)
                     .padding(.horizontal, 6).padding(.vertical, 1)
                     .background(.quaternary, in: Capsule())
                 Spacer()
+                Button {
+                    showNewTrip = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .controlSize(.small)
+                .help("New trip from a folder of photos")
+                .disabled(model.isScanning)
                 if model.selectedTripID != nil {
                     Button("Show All") { model.focusTrip(nil) }
                         .controlSize(.small)
@@ -87,7 +119,7 @@ public struct TripsPanel: View {
     }
 
     @ViewBuilder
-    private func row(_ trip: Trip) -> some View {
+    private func row(_ trip: Trip, route: String) -> some View {
         let places = trip.placeIDs.count
         HStack(alignment: .top, spacing: 10) {
             RoundedRectangle(cornerRadius: 2)
@@ -115,10 +147,20 @@ public struct TripsPanel: View {
                 }
                 Text(trip.dateRangeTitle)
                     .font(.callout)
-                Text("\(places) places · \(Int(trip.distanceKm).formatted()) km · \(trip.mediaCount.formatted()) photos/videos")
-                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                    .lineLimit(1)
-                Text(routeSummary(trip))
+                if trip.folder != nil && trip.stops.isEmpty {
+                    Text("No located photos in this folder for these dates")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("\(places) places · \(Int(trip.distanceKm).formatted()) km · \(trip.mediaCount.formatted()) photos/videos")
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                        .lineLimit(1)
+                }
+                if let folder = trip.folder {
+                    Label((folder as NSString).lastPathComponent, systemImage: "folder")
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Text(route)
                     .font(.caption2).foregroundStyle(.tertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -134,7 +176,7 @@ public struct TripsPanel: View {
 
     // MARK: Data
 
-    private var visibleTrips: [Trip] {
+    private func visibleTrips(names: [Int64: String]) -> [Trip] {
         let all = Array(model.trips.reversed())     // newest first
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
         guard !query.isEmpty else { return all }
@@ -142,13 +184,13 @@ public struct TripsPanel: View {
             if trip.name?.lowercased().contains(query) == true { return true }
             if trip.dateRangeTitle.lowercased().contains(query) { return true }
             if trip.note?.lowercased().contains(query) == true { return true }
-            return routeSummary(trip).lowercased().contains(query)
+            return routeSummary(trip, names: names).lowercased().contains(query)
         }
     }
 
-    /// "Amravati → Wardha → … → Guwahati" from the trip's named places.
-    private func routeSummary(_ trip: Trip) -> String {
-        let names = model.places.reduce(into: [Int64: String]()) { $0[$1.id] = $1.name }
+    /// "Amravati → Wardha → … → Guwahati" from the trip's named places (`names`: place id → name,
+    /// built once per update rather than once per row).
+    private func routeSummary(_ trip: Trip, names: [Int64: String]) -> String {
         var seen = Set<String>()
         let ordered = trip.stops.compactMap { names[$0.placeID] ?? nil }.filter { seen.insert($0).inserted }
         guard let first = ordered.first else { return "" }
@@ -165,6 +207,55 @@ public struct TripsPanel: View {
     private func commit(_ trip: Trip) {
         model.renameTrip(trip, to: draft)
         editingTripID = nil
+    }
+}
+
+/// Name, dates and photo folder for a trip the user creates by hand.
+struct NewTripSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var start = Date()
+    @State private var end = Date()
+    @State private var folder: URL?
+
+    var body: some View {
+        Form {
+            TextField("Name", text: $name, prompt: Text("Goa with friends"))
+            DatePicker("Start", selection: $start, displayedComponents: .date)
+            DatePicker("End", selection: $end, in: start..., displayedComponents: .date)
+            LabeledContent("Photos") {
+                HStack {
+                    Text(folder?.lastPathComponent ?? "No folder chosen")
+                        .foregroundStyle(folder == nil ? .secondary : .primary)
+                        .lineLimit(1).truncationMode(.middle)
+                    Button("Choose…", action: chooseFolder)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 420)
+        .navigationTitle("New Trip")
+        .onChange(of: start) { _, new in if end < new { end = new } }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Create") {
+                    if let folder { model.createTrip(name: name, from: start, to: end, folder: folder) }
+                    dismiss()
+                }
+                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || folder == nil)
+            }
+        }
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.prompt = "Choose"
+        panel.message = "Choose the folder with this trip's photos and videos"
+        if panel.runModal() == .OK { folder = panel.url }
     }
 }
 

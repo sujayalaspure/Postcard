@@ -44,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 struct ContentView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         @Bindable var model = model
@@ -83,10 +84,13 @@ struct ContentView: View {
                     Group {
                         if let id = model.selectedPlaceID {
                             PlaceDetailView(placeID: id)
+                                .transition(.opacity)
                         } else if model.showTripsPanel {
                             TripsPanel()
+                                .transition(.opacity)
                         }
                     }
+                    .animation(.ui(reduceMotion), value: model.selectedPlaceID == nil)
                     .inspectorColumnWidth(min: 320, ideal: 400, max: 640)
                 }
         }
@@ -117,10 +121,10 @@ struct ContentView: View {
             if model.showSearch {
                 SearchPanel()
                     .environment(model)
-                    .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
             }
         }
-        .animation(.easeOut(duration: 0.15), value: model.showSearch)
+        .animation(reduceMotion ? .easeOut(duration: 0.12) : .snappy(duration: 0.2), value: model.showSearch)
         .sheet(isPresented: $model.showStats) {
             StatsView().environment(model)
         }

@@ -47,7 +47,14 @@ public final class AppModel {
     private var timedTimeline: [TimedPoint] = []
 
     // MARK: UI state shared across features
-    public var filter = PlaceFilter() { didSet { persist(filter, key: PlaceFilter.settingsKey); rebuildTrips() } }
+    public var filter = PlaceFilter() {
+        didSet {
+            guard filter != oldValue else { return }
+            persist(filter, key: PlaceFilter.settingsKey)
+            refreshFilteredPlaces()
+            rebuildTrips(dataChanged: false)
+        }
+    }
     public var settings = AppSettings() {
         didSet {
             persist(settings, key: AppSettings.settingsKey)
@@ -134,7 +141,15 @@ public final class AppModel {
 
     // MARK: Derived
 
-    public var filteredPlaces: [PlaceSummary] { places.filter { filter.matches(month: $0.month) } }
+    /// Places passing the year/month filter. Stored, and only reassigned when it changes: the map
+    /// re-diffs every marker whenever it gets a new array, even an equal one.
+    public private(set) var filteredPlaces: [PlaceSummary] = []
+
+    private func refreshFilteredPlaces() {
+        let filter = self.filter
+        let new = places.filter { filter.matches(month: $0.month) }
+        if new != filteredPlaces { filteredPlaces = new }
+    }
 
     public var selectedPlace: PlaceSummary? {
         guard let id = selectedPlaceID else { return nil }
@@ -157,9 +172,15 @@ public final class AppModel {
     /// (used by the year recap poster).
     public func trips(forYear year: Int) -> [Trip] {
         let prefix = String(format: "%04d-", year)
-        var built = TripBuilder.build(timeline: timedTimeline, places: places, include: { $0.month.hasPrefix(prefix) })
-        TripNameMatcher.apply(tripNames, to: &built)
-        return built
+        return assembleTrips { $0.month.hasPrefix(prefix) }
+    }
+
+    /// Detected trips (with saved names) merged with the trips the user created.
+    private func assembleTrips(include: (PlaceSummary) -> Bool = { _ in true }) -> [Trip] {
+        var detected = TripBuilder.build(timeline: timedTimeline, places: places, include: include)
+        TripNameMatcher.apply(tripNames, to: &detected)
+        let manual = TripBuilder.manual(tripNames, timeline: timedTimeline, places: places, include: include)
+        return TripBuilder.merge(detected: detected, manual: manual)
     }
 
     /// All trips (ignoring the year/month filter) with saved names applied. Cached: rebuilt
@@ -224,14 +245,12 @@ public final class AppModel {
         }
     }
 
-    private func rebuildTrips() {
+    /// - Parameter dataChanged: false when only the filter changed (all trips stay the same).
+    private func rebuildTrips(dataChanged: Bool = true) {
+        if dataChanged { cachedAllTrips = assembleTrips() }
         let filter = self.filter
-        var built = TripBuilder.build(timeline: timedTimeline, places: places, include: { filter.matches(month: $0.month) })
-        TripNameMatcher.apply(tripNames, to: &built)
-        trips = built
-        var all = TripBuilder.build(timeline: timedTimeline, places: places)
-        TripNameMatcher.apply(tripNames, to: &all)
-        cachedAllTrips = all
+        let new = filter.isActive ? assembleTrips { filter.matches(month: $0.month) } : cachedAllTrips
+        if new != trips { trips = new }
         if let id = selectedTripID, !trips.contains(where: { $0.id == id }) { selectedTripID = nil }
     }
 
@@ -282,14 +301,20 @@ public final class AppModel {
     public func reload() {
         guard let queries else { return }
         do {
-            places = try queries.allPlaces()
-            timeline = try queries.visitTimeline()
+            // Reloads often find nothing new (app activation, naming progress): keep the old arrays
+            // so views watching them don't redraw.
+            let newPlaces = try queries.allPlaces()
+            if newPlaces != places { places = newPlaces }
+            let newTimeline = try queries.visitTimeline()
+            if newTimeline != timeline { timeline = newTimeline }
             matchPlaceAnnotations()
             folderIndexIsStale = true
+            refreshFilteredPlaces()
             rebuildTrips()
             libraryStatus = try queries.libraryStatus()
             folders = libraryStatus?.folders ?? []
-            availableYears = Array(Set(places.compactMap { Int($0.month.prefix(4)) })).sorted()
+            let years = Array(Set(places.compactMap { Int($0.month.prefix(4)) })).sorted()
+            if years != availableYears { availableYears = years }
             if let id = selectedPlaceID, !places.contains(where: { $0.id == id }) { selectedPlaceID = nil }
             Task { await refreshFolderIndexCounts() }
         } catch {
@@ -300,8 +325,15 @@ public final class AppModel {
     /// Called when the app comes to the front: picks up changes other processes made while it was
     /// in the background (e.g. an AI agent renaming places through `tle mcp`).
     public func reloadAfterActivation() {
-        guard store != nil, !isScanning else { return }
-        reload()
+        guard let queries, !isScanning else { return }
+        // Read off the main actor (~40 ms) and only reload when something actually changed.
+        Task {
+            let fresh = await Task.detached(priority: .userInitiated) {
+                try? (queries.allPlaces(), queries.visitTimeline(), queries.libraryStatus())
+            }.value
+            guard let fresh, !isScanning else { return }
+            if fresh.0 != places || fresh.1 != timeline || fresh.2 != libraryStatus { reload() }
+        }
     }
 
     // MARK: Queries for features
@@ -490,13 +522,38 @@ public final class AppModel {
         let existing = trip.annotationIndex.flatMap { tripNames.indices.contains($0) ? $0 : nil }
         var entry = existing.map { tripNames[$0] } ?? TripName(start: trip.start, end: trip.end, name: "")
         change(&entry)
-        entry.start = trip.start
-        entry.end = trip.end
+        if entry.folder == nil {    // a created trip keeps the dates the user chose
+            entry.start = trip.start
+            entry.end = trip.end
+        }
         if let i = existing {
             if entry.isEmpty { tripNames.remove(at: i) } else { tripNames[i] = entry }
         } else if !entry.isEmpty {
             tripNames.append(entry)
         }
+        persist(tripNames, key: TripName.settingsKey)
+        rebuildTrips()
+    }
+
+    /// Creates a trip from the photos in `folder` taken between the two days (inclusive).
+    /// A folder outside the library is added and scanned first.
+    public func createTrip(name: String, from start: Date, to end: Date, folder: URL) {
+        let path = folder.standardizedFileURL.path
+        let days = [start, end].map { LocalDateTime(date: $0).dayKey }
+        tripNames.append(TripName(start: "\(days[0])T00:00:00", end: "\(days[1])T23:59:59",
+                                  name: name.trimmingCharacters(in: .whitespacesAndNewlines), folder: path))
+        persist(tripNames, key: TripName.settingsKey)
+        if folders.contains(where: { path == $0.path || path.hasPrefix($0.path + "/") }) {
+            rebuildTrips()
+        } else {
+            addFolders([folder])
+        }
+    }
+
+    /// Deletes a trip the user created (its photos are untouched).
+    public func deleteTrip(_ trip: Trip) {
+        guard trip.folder != nil, let i = trip.annotationIndex, tripNames.indices.contains(i) else { return }
+        tripNames.remove(at: i)
         persist(tripNames, key: TripName.settingsKey)
         rebuildTrips()
     }
@@ -537,8 +594,9 @@ public final class AppModel {
 
     private func matchPlaceAnnotations() {
         let matched = PlaceAnnotationMatcher.match(savedPlaceAnnotations, to: places)
-        placeAnnotationIndex = matched
-        placeAnnotations = matched.compactMapValues { savedPlaceAnnotations.indices.contains($0) ? savedPlaceAnnotations[$0] : nil }
+        if matched != placeAnnotationIndex { placeAnnotationIndex = matched }
+        let annotations = matched.compactMapValues { savedPlaceAnnotations.indices.contains($0) ? savedPlaceAnnotations[$0] : nil }
+        if annotations != placeAnnotations { placeAnnotations = annotations }
     }
 
     // MARK: Import / export

@@ -14,6 +14,7 @@ public struct MapScreen: View {
     @State private var visibleRegion: MKCoordinateRegion?
     /// Trip playback (flies the map from stop to stop).
     @State private var player = TripPlayer()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let requests = PlaybackRequests.shared
 
     public init() {}
@@ -70,31 +71,9 @@ public struct MapScreen: View {
                         }
                     }
                 }
-                ForEach(places, id: \.id) { place in
-                    let coord = CLLocationCoordinate2D(latitude: place.latitude, longitude: place.longitude)
-                    let isSelected = place.id == model.selectedPlaceID
-                    let faded = focusedPlaces.map { !$0.contains(place.id) } ?? false
-                    if let cover = model.annotation(for: place.id)?.coverPath {
-                        Annotation(title(for: place), coordinate: coord, anchor: .bottom) {
-                            CoverMarker(path: cover, isSelected: isSelected)
-                                .opacity(faded ? 0.4 : 1)
-                        }
-                        .tag(place.id)
-                    } else {
-                    switch model.settings.markerStyle {
-                    case .pins:
-                        Marker(title(for: place), systemImage: "camera.fill", coordinate: coord)
-                            .tint(isSelected ? .red : (faded ? .gray.opacity(0.5) : .blue))
-                            .tag(place.id)
-                    case .dots:
-                        Annotation(title(for: place), coordinate: coord, anchor: .center) {
-                            PlaceDot(count: place.mediaCount, maxCount: maxCount, isSelected: isSelected)
-                                .opacity(faded ? 0.35 : 1)
-                        }
-                        .tag(place.id)
-                    }
-                    }
-                }
+                PlaceMarkers(places: places, style: model.settings.markerStyle, maxCount: maxCount,
+                             covers: model.placeAnnotations.compactMapValues(\.coverPath),
+                             focusedPlaces: focusedPlaces, selectedID: model.selectedPlaceID)
                 if let trip = focused {
                     ForEach(stopLabels(for: trip)) { label in
                         Annotation("", coordinate: label.coordinate, anchor: .center) {
@@ -162,8 +141,8 @@ public struct MapScreen: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: focused?.id)
-        .animation(.easeInOut(duration: 0.25), value: player.isActive)
+        .animation(.ui(reduceMotion), value: focused?.id)
+        .animation(.ui(reduceMotion, 0.3), value: player.isActive)
         .onAppear {
             fit(places, animated: false); hadPlaces = !places.isEmpty
             player.camera = TripPlayer.CameraDriver(
@@ -210,7 +189,7 @@ public struct MapScreen: View {
                                    AppSettings.selectionZoomRange.upperBound)
                 let metres = targetKm * 1000
                 if let visibleKm = Self.visibleKm(visibleRegion), visibleKm <= targetKm * 1.05 {
-                    withAnimation(.easeInOut(duration: 0.4)) {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) {
                         position = .camera(MapCamera(centerCoordinate: center,
                                                      distance: current?.distance ?? metres,
                                                      heading: current?.heading ?? 0,
@@ -218,12 +197,12 @@ public struct MapScreen: View {
                     }
                     return
                 }
-                withAnimation(.easeInOut(duration: 0.4)) {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) {
                     position = .region(MKCoordinateRegion(center: center, latitudinalMeters: metres, longitudinalMeters: metres))
                 }
                 return
             }
-            withAnimation(.easeInOut(duration: 0.4)) {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) {
                 position = .camera(MapCamera(
                     centerCoordinate: CLLocationCoordinate2D(latitude: p.latitude, longitude: p.longitude),
                     distance: current?.distance ?? 400_000,
@@ -286,8 +265,7 @@ public struct MapScreen: View {
             }
             .labelStyle(.iconOnly)
             .padding(8)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .shadow(color: .black.opacity(0.12), radius: 4, y: 1)
+            .floatingPanel(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
             Label("\(places.count) \(places.count == 1 ? "place" : "places") · \(media) photos/videos",
                   systemImage: "mappin.and.ellipse")
@@ -295,17 +273,13 @@ public struct MapScreen: View {
                 .monospacedDigit()
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(.regularMaterial, in: Capsule())
-                .shadow(color: .black.opacity(0.12), radius: 4, y: 1)
+                .contentTransition(.numericText())
+                .animation(.ui(reduceMotion), value: places.count)
+                .floatingPanel(Capsule())
         }
     }
 
     // MARK: Helpers
-
-    private func title(for place: PlaceSummary) -> String {
-        if let name = place.name, !name.isEmpty { return name }
-        return String(format: "%.2f, %.2f · %@", place.latitude, place.longitude, MonthFormat.short(place.month))
-    }
 
     /// Starts playing `trip`: focuses it, turns routes on and begins the fly-through.
     private func play(_ trip: Trip) {
@@ -329,7 +303,7 @@ public struct MapScreen: View {
             span: MKCoordinateSpan(latitudeDelta: max((maxLat - minLat) * 1.4, 0.05),
                                    longitudeDelta: max((maxLon - minLon) * 1.4, 0.05)))
         if animated {
-            withAnimation(.easeInOut(duration: duration)) { position = .region(region) }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: duration)) { position = .region(region) }
         } else {
             position = .region(region)
         }
@@ -338,7 +312,7 @@ public struct MapScreen: View {
     private func fit(_ places: [PlaceSummary], animated: Bool) {
         guard let region = Self.region(for: places) else { return }
         if animated {
-            withAnimation(.easeInOut(duration: 0.6)) { position = .region(region) }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.6)) { position = .region(region) }
         } else {
             position = .region(region)
         }
@@ -359,11 +333,56 @@ public struct MapScreen: View {
     }
 }
 
+/// One marker per place. Its own MapContent with plain-value inputs, so SwiftUI skips the
+/// (expensive, ~0.1 ms per marker) marker diff when the map redraws for anything else.
+private struct PlaceMarkers: MapContent {
+    let places: [PlaceSummary]
+    let style: MarkerStyle
+    let maxCount: Int
+    let covers: [Int64: String]
+    let focusedPlaces: Set<Int64>?
+    let selectedID: Int64?
+
+    var body: some MapContent {
+        ForEach(places, id: \.id) { place in
+            let coord = CLLocationCoordinate2D(latitude: place.latitude, longitude: place.longitude)
+            let isSelected = place.id == selectedID
+            let faded = focusedPlaces.map { !$0.contains(place.id) } ?? false
+            if let cover = covers[place.id] {
+                Annotation(Self.title(for: place), coordinate: coord, anchor: .bottom) {
+                    CoverMarker(path: cover, isSelected: isSelected)
+                        .opacity(faded ? 0.4 : 1)
+                }
+                .tag(place.id)
+            } else {
+                switch style {
+                case .pins:
+                    Marker(Self.title(for: place), systemImage: "camera.fill", coordinate: coord)
+                        .tint(isSelected ? .red : (faded ? .gray.opacity(0.5) : .blue))
+                        .tag(place.id)
+                case .dots:
+                    Annotation(Self.title(for: place), coordinate: coord, anchor: .center) {
+                        PlaceDot(count: place.mediaCount, maxCount: maxCount, isSelected: isSelected)
+                            .opacity(faded ? 0.35 : 1)
+                    }
+                    .tag(place.id)
+                }
+            }
+        }
+    }
+
+    static func title(for place: PlaceSummary) -> String {
+        if let name = place.name, !name.isEmpty { return name }
+        return String(format: "%.2f, %.2f · %@", place.latitude, place.longitude, MonthFormat.short(place.month))
+    }
+}
+
 /// Lightweight circle marker; area scales with media count.
 private struct PlaceDot: View {
     let count: Int
     let maxCount: Int
     let isSelected: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let t = sqrt(Double(max(count, 1)) / Double(maxCount))
@@ -373,6 +392,7 @@ private struct PlaceDot: View {
             .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: isSelected ? 2 : 1))
             .frame(width: size, height: size)
             .scaleEffect(isSelected ? 1.3 : 1)
+            .animation(.ui(reduceMotion, 0.18), value: isSelected)
     }
 }
 
@@ -396,7 +416,7 @@ private struct EmptyMapState: View {
         }
         .padding(28)
         .frame(maxWidth: 380)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .floatingPanel(RoundedRectangle(cornerRadius: 20, style: .continuous), shadow: 0)
     }
 }
 

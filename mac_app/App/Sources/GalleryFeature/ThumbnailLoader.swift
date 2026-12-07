@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import Foundation
+import ImageIO
 import QuickLookThumbnailing
 
 /// Wrapper so a decoded thumbnail can cross concurrency domains (NSImage is treated as immutable here).
@@ -62,7 +63,7 @@ final class ThumbnailLoader: @unchecked Sendable {
         if Task.isCancelled { return nil }
 
         // Disk cache (cheap, so it doesn't count against the generation limit).
-        if let url = diskURL(key), let data = try? Data(contentsOf: url), let image = NSImage(data: data) {
+        if let url = diskURL(key), let image = Self.decodedImage(at: url) {
             store(image, key: key, pixels: pixels)
             return LoadedThumbnail(image: image)
         }
@@ -79,6 +80,15 @@ final class ThumbnailLoader: @unchecked Sendable {
 
     private func store(_ image: NSImage, key: String, pixels: Int) {
         memory.setObject(image, forKey: key as NSString, cost: pixels * pixels * 4)
+    }
+
+    /// Decodes the JPEG now, off the main thread. `NSImage(data:)` decodes lazily on first draw,
+    /// which put ~0.9 ms per cell on the main thread while scrolling.
+    private static func decodedImage(at url: URL) -> NSImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+        else { return nil }
+        return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
     }
 
     private func diskURL(_ key: String) -> URL? {

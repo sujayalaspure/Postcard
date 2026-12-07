@@ -22,11 +22,15 @@ public final class CoverImageCache {
         if let hit = cache.object(forKey: key) { return hit }
         if let task = inFlight[key as String] { return await task.value }
         let task = Task<NSImage?, Never> {
-            guard FileManager.default.fileExists(atPath: path) else { return nil }
-            let request = QLThumbnailGenerator.Request(
-                fileAt: URL(fileURLWithPath: path), size: CGSize(width: bucket, height: bucket),
-                scale: 1, representationTypes: .thumbnail)
-            return try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).nsImage
+            // Off the main actor: the file check can stall on a slow or sleeping drive.
+            let cgImage = await Task.detached(priority: .userInitiated) { () -> CGImage? in
+                guard FileManager.default.fileExists(atPath: path) else { return nil }
+                let request = QLThumbnailGenerator.Request(
+                    fileAt: URL(fileURLWithPath: path), size: CGSize(width: bucket, height: bucket),
+                    scale: 1, representationTypes: .thumbnail)
+                return try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).cgImage
+            }.value
+            return cgImage.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
         }
         inFlight[key as String] = task
         let image = await task.value

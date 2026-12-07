@@ -43,5 +43,6 @@ let package = Package(
             name: "TravelLocationExtractor",
             dependencies: ["AppCore", "MapFeature", "GalleryFeature", "LibraryFeature", "RecapFeature", "MomentsFeature"]
         ),
+        .testTarget(name: "AppCoreTests", dependencies: ["AppCore", "MapFeature", .product(name: "TLEStore", package: "TLECore")]),
     ]
 )

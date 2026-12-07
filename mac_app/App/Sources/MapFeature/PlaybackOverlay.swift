@@ -21,9 +21,7 @@ struct PlaybackOverlay: View {
         }
         .padding(14)
         .frame(maxWidth: 560)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.12)))
-        .shadow(color: .black.opacity(0.2), radius: 10, y: 3)
+        .floatingPanel(RoundedRectangle(cornerRadius: 18, style: .continuous), shadow: 10)
         .quickLookPreview($player.previewURL, in: player.thumbs.map(\.url))
         .animation(.easeInOut(duration: 0.25), value: player.thumbs.isEmpty)
     }
@@ -169,6 +167,7 @@ struct PlaybackOverlay: View {
 struct PlaybackMarker: View {
     let color: Color
     @State private var pulse = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -185,6 +184,7 @@ struct PlaybackMarker: View {
         }
         .allowsHitTesting(false)
         .onAppear {
+            guard !reduceMotion else { return }
             withAnimation(.easeOut(duration: 1.4).repeatForever(autoreverses: false)) { pulse = true }
         }
     }

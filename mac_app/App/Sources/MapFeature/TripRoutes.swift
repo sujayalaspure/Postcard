@@ -182,8 +182,7 @@ struct TripCard: View {
         .padding(.vertical, 8)
         .frame(maxWidth: 480, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
+        .floatingPanel(RoundedRectangle(cornerRadius: 16, style: .continuous), shadow: 6)
         .onChange(of: trip.id) { _, _ in isEditing = false }
     }
 

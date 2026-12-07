@@ -34,6 +34,8 @@ public struct Trip: Sendable, Hashable, Identifiable {
     public var coverPath: String?
     /// Index of the saved annotation (name/note/cover) attached to this trip, if any.
     public internal(set) var annotationIndex: Int?
+    /// Photo folder of a trip the user created by hand; nil for detected trips.
+    public internal(set) var folder: String?
 
     /// The name if set, else the date range.
     public var displayTitle: String { name ?? dateRangeTitle }
@@ -74,7 +76,8 @@ public enum TripBuilder {
     public static func build(timeline: [TimedPoint], places: [PlaceSummary],
                              include: (PlaceSummary) -> Bool = { _ in true },
                              gapHours: Double = defaultGapHours,
-                             minDistanceKm: Double = defaultMinDistanceKm) -> [Trip] {
+                             minDistanceKm: Double = defaultMinDistanceKm,
+                             minPlaces: Int = 2) -> [Trip] {
         let byID = Dictionary(uniqueKeysWithValues: places.filter(include).map { ($0.id, $0) })
         let gap = Int(gapHours * 3600)
 
@@ -109,7 +112,7 @@ public enum TripBuilder {
 
         // 3. Keep real journeys (2+ distinct places) and colour them in order.
         var trips: [Trip] = []
-        for group in groups where Set(group.map(\.placeID)).count >= 2 {
+        for group in groups where Set(group.map(\.placeID)).count >= minPlaces {
             let stops = group.compactMap { v -> TripStop? in
                 guard let p = byID[v.placeID] else { return nil }
                 return TripStop(placeID: v.placeID, coordinate: Coordinate(latitude: p.latitude, longitude: p.longitude),
@@ -122,6 +125,38 @@ public enum TripBuilder {
         }
         return trips
     }
+
+    /// Trips the user created (saved names with a folder): the located photos inside that folder
+    /// taken between the saved dates, as one trip. A trip with no matching photos is kept, empty,
+    /// so it stays visible in the list.
+    public static func manual(_ names: [TripName], timeline: [TimedPoint], places: [PlaceSummary],
+                              include: (PlaceSummary) -> Bool = { _ in true }) -> [Trip] {
+        var trips: [Trip] = []
+        for (index, saved) in names.enumerated() {
+            guard let folder = saved.folder else { continue }
+            let prefix = folder.hasSuffix("/") ? folder : folder + "/"
+            let points = timeline.filter { $0.path.hasPrefix(prefix) && $0.iso >= saved.start && $0.iso <= saved.end }
+            var trip = build(timeline: points, places: places, include: include,
+                             gapHours: 1_000_000, minDistanceKm: 0, minPlaces: 1).first
+                ?? Trip(start: saved.start, end: saved.end, stops: [], colorIndex: 0)
+            trip.name = saved.name.isEmpty ? nil : saved.name
+            trip.note = (saved.note ?? "").isEmpty ? nil : saved.note
+            trip.coverPath = saved.coverPath
+            trip.annotationIndex = index
+            trip.folder = folder
+            trips.append(trip)
+        }
+        return trips
+    }
+
+    /// Detected trips plus the user's own: a detected trip overlapping one of the user's is
+    /// dropped (the user's wins). Sorted by start and recoloured in order.
+    public static func merge(detected: [Trip], manual: [Trip]) -> [Trip] {
+        var all = detected.filter { d in !manual.contains { TripNameMatcher.overlaps($0, d) } } + manual
+        all.sort { $0.start < $1.start }
+        for i in all.indices { all[i].colorIndex = i }
+        return all
+    }
 }
 
 /// A timeline point with its local time parsed to seconds (naive, no timezone).
@@ -129,6 +164,7 @@ public struct TimedPoint: Sendable, Hashable {
     public var placeID: Int64
     public var seconds: Int
     public var iso: String      // "YYYY-MM-DDTHH:MM:SS"
+    public var path: String = ""
 
     /// Parses capture times with plain arithmetic (no Calendar), skipping malformed ones.
     public static func parse(_ timeline: [TimelinePoint]) -> [TimedPoint] {
@@ -136,7 +172,7 @@ public struct TimedPoint: Sendable, Hashable {
         result.reserveCapacity(timeline.count)
         for point in timeline {
             guard let seconds = naiveSeconds(point.capturedLocal) else { continue }
-            result.append(TimedPoint(placeID: point.placeID, seconds: seconds, iso: String(point.capturedLocal.prefix(19))))
+            result.append(TimedPoint(placeID: point.placeID, seconds: seconds, iso: String(point.capturedLocal.prefix(19)), path: point.path))
         }
         return result
     }
@@ -201,20 +237,24 @@ public struct TripName: Codable, Sendable, Hashable {
     public var name: String      // "" when the trip only has a note or cover
     public var note: String?
     public var coverPath: String?
+    /// Set for a trip the user created: its dates are fixed and its photos come from this folder.
+    public var folder: String?
 
-    public init(start: String, end: String, name: String, note: String? = nil, coverPath: String? = nil) {
+    public init(start: String, end: String, name: String, note: String? = nil, coverPath: String? = nil,
+                folder: String? = nil) {
         self.start = start
         self.end = end
         self.name = name
         self.note = note
         self.coverPath = coverPath
+        self.folder = folder
     }
 
-    public var isEmpty: Bool { name.isEmpty && (note ?? "").isEmpty && coverPath == nil }
+    public var isEmpty: Bool { folder == nil && name.isEmpty && (note ?? "").isEmpty && coverPath == nil }
 
     public static let settingsKey = "trip_names"
 
-    private enum CodingKeys: String, CodingKey { case start, end, name, note, coverPath }
+    private enum CodingKeys: String, CodingKey { case start, end, name, note, coverPath, folder }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -223,13 +263,14 @@ public struct TripName: Codable, Sendable, Hashable {
         name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
         note = try? c.decodeIfPresent(String.self, forKey: .note)
         coverPath = try? c.decodeIfPresent(String.self, forKey: .coverPath)
+        folder = try? c.decodeIfPresent(String.self, forKey: .folder)
     }
 }
 
 enum TripNameMatcher {
-    static func overlaps(_ saved: TripName, _ trip: Trip) -> Bool {
-        guard let s0 = LocalDateTime(isoString: saved.start)?.naiveSecondsSince1970,
-              let e0 = LocalDateTime(isoString: saved.end)?.naiveSecondsSince1970,
+    static func overlaps(_ a: Trip, _ trip: Trip) -> Bool {
+        guard let s0 = LocalDateTime(isoString: a.start)?.naiveSecondsSince1970,
+              let e0 = LocalDateTime(isoString: a.end)?.naiveSecondsSince1970,
               let s1 = LocalDateTime(isoString: trip.start)?.naiveSecondsSince1970,
               let e1 = LocalDateTime(isoString: trip.end)?.naiveSecondsSince1970 else { return false }
         return min(e0, e1) >= max(s0, s1)
@@ -240,7 +281,7 @@ enum TripNameMatcher {
     static func apply(_ names: [TripName], to trips: inout [Trip]) {
         func seconds(_ s: String) -> Int? { LocalDateTime(isoString: s)?.naiveSecondsSince1970 }
         var taken = Set<Int>()
-        for (savedIndex, saved) in names.enumerated() {
+        for (savedIndex, saved) in names.enumerated() where saved.folder == nil {
             guard let s0 = seconds(saved.start), let e0 = seconds(saved.end) else { continue }
             var best: (index: Int, overlap: Int, startGap: Int)?
             for (i, trip) in trips.enumerated() where !taken.contains(i) {
