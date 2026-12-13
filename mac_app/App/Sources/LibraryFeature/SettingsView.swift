@@ -31,6 +31,12 @@ private struct GeneralTab: View {
                 Toggle("Look up place names", isOn: $model.settings.geocodingEnabled)
                 Text("Place names are looked up with Apple's geocoder; coordinates are sent to Apple. Turn off to stay fully offline.")
                     .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Button("Refresh Automatic Place Names") { model.refreshPlaceNames() }
+                        .disabled(!model.settings.geocodingEnabled || model.isScanning)
+                    Text("Re-look up auto-assigned names while keeping names you edited manually.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             Section("Map") {
                 Picker("Marker style", selection: $model.settings.markerStyle) {

@@ -94,16 +94,62 @@ extension LibraryStore {
     @discardableResult
     public func setPlaceName(id: Int64, name: String?, country: String?) throws -> Bool {
         try pool.write { db in
-            try db.execute(sql: """
-                UPDATE places SET name = ?, country = ? WHERE id = ? AND name_is_manual = 0
-                """, arguments: [name, country, id])
-            let wrote = db.changesCount > 0
-            if !wrote, let country {
-                try db.execute(sql: "UPDATE places SET country = ? WHERE id = ? AND country IS NULL",
-                               arguments: [country, id])
-            }
-            return wrote
+            try Self.writeGeocodedName(db, id: id, name: name, country: country)
         }
+    }
+
+    /// Sets a geocoder-provided name/country only if `(cluster_id, month)` still identifies the
+    /// same place within `maxShiftKm` of `near`. Guards against `replacePlaces` reassigning
+    /// integer row `id`s while geocoding is in flight.
+    @discardableResult
+    public func setPlaceName(
+        clusterID: String,
+        month: String,
+        near coordinate: Coordinate? = nil,
+        maxShiftKm: Double = 10.0,
+        name: String?,
+        country: String?
+    ) throws -> Bool {
+        try pool.write { db in
+            guard let row = try Row.fetchOne(db, sql: """
+                SELECT id, lat, lon FROM places WHERE cluster_id = ? AND month = ?
+                """, arguments: [clusterID, month]) else {
+                return false
+            }
+            if let coordinate {
+                let lat: Double = row["lat"], lon: Double = row["lon"]
+                if Geo.haversineKm(coordinate.latitude, coordinate.longitude, lat, lon) > maxShiftKm {
+                    return false
+                }
+            }
+            let id: Int64 = row["id"]
+            return try Self.writeGeocodedName(db, id: id, name: name, country: country)
+        }
+    }
+
+    /// Clears geocoder-assigned names (`name_is_manual = 0`) so they can be looked up again.
+    /// Manual names are preserved. Returns the number of places cleared.
+    @discardableResult
+    public func clearAutomaticPlaceNames() throws -> Int {
+        try pool.write { db in
+            try db.execute(sql: """
+                UPDATE places SET name = NULL, country = NULL
+                WHERE name_is_manual = 0 AND (name IS NOT NULL OR country IS NOT NULL)
+                """)
+            return db.changesCount
+        }
+    }
+
+    private static func writeGeocodedName(_ db: Database, id: Int64, name: String?, country: String?) throws -> Bool {
+        try db.execute(sql: """
+            UPDATE places SET name = ?, country = ? WHERE id = ? AND name_is_manual = 0
+            """, arguments: [name, country, id])
+        let wrote = db.changesCount > 0
+        if !wrote, let country {
+            try db.execute(sql: "UPDATE places SET country = ? WHERE id = ? AND country IS NULL",
+                           arguments: [country, id])
+        }
+        return wrote
     }
 
     /// Places without a name yet (the geocoder's work list), oldest id first.

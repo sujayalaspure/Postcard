@@ -235,6 +235,62 @@ func seededStore() throws -> (LibraryStore, LibraryQueries, URL) {
         #expect(p.country == "India")   // country filled in when missing
         #expect(try store.unnamedPlaces().count == 2)
     }
+
+    @Test func setPlaceNameByClusterAndMonthSurvivesIDShift() throws {
+        let (store, q, _) = try seededStore()
+        let before = try q.listPlaces(year: 2025, month: 6, nameContains: nil)
+        let mumbai = try #require(before.first)
+        let oldID = mumbai.id
+
+        // Insert an earlier place so replacePlaces shifts Mumbai to a new SQLite row id.
+        try store.upsertMedia([rec("/lib/trip/early.jpg", lat: 28.61, lon: 77.21, at: ldt(2025, 4, 1, 9))], folderPath: "/lib/trip")
+        try store.replacePlaces([
+            place("cluster_28.61_77.21", "2025-04", 28.61, 77.21, ["/lib/trip/early.jpg"]),
+            place("cluster_15.30_73.90", "2025-05", 15.305, 73.905, ["/lib/trip/a.jpg", "/lib/trip/b.mp4"]),
+            place("cluster_15.60_73.75", "2025-05", 15.60, 73.75, ["/lib/trip/c.jpg"]),
+            place("cluster_19.07_72.87", "2025-06", 19.07, 72.87, ["/lib/trip/d.jpg", "/lib/trip/f.jpg"]),
+        ])
+
+        let after = try q.listPlaces(year: nil, month: nil, nameContains: nil)
+        let delhi = try #require(after.first { $0.clusterID == "cluster_28.61_77.21" })
+        let movedMumbai = try #require(after.first { $0.clusterID == mumbai.clusterID && $0.month == mumbai.month })
+        #expect(movedMumbai.id != oldID)
+
+        // Far coordinate guard rejects mismatched coordinates even on matching cluster/month.
+        let farRejected = try store.setPlaceName(
+            clusterID: mumbai.clusterID, month: mumbai.month,
+            near: Coordinate(latitude: 28.61, longitude: 77.21), maxShiftKm: 10,
+            name: "Wrong", country: "India")
+        #expect(farRejected == false)
+
+        // Matching cluster/month + near coordinate updates the shifted row, leaving earlier rows untouched.
+        let wrote = try store.setPlaceName(
+            clusterID: mumbai.clusterID, month: mumbai.month,
+            near: Coordinate(latitude: mumbai.latitude, longitude: mumbai.longitude),
+            name: "Mumbai", country: "India")
+        #expect(wrote == true)
+
+        let updated = try q.listPlaces(year: nil, month: nil, nameContains: nil)
+        #expect(updated.first { $0.id == delhi.id }?.name == nil)
+        #expect(updated.first { $0.id == movedMumbai.id }?.name == "Mumbai")
+    }
+
+    @Test func clearAutomaticPlaceNamesPreservesManual() throws {
+        let (store, q, _) = try seededStore()
+        let places = try q.listPlaces(year: nil, month: nil, nameContains: nil)
+        try store.setPlaceName(id: places[0].id, name: "Panaji", country: "India")
+        try store.renamePlace(id: places[1].id, name: "My Secret Spot")
+        try store.setPlaceName(id: places[1].id, name: "Ignored", country: "India")
+
+        let cleared = try store.clearAutomaticPlaceNames()
+        #expect(cleared == 1)
+        let after = try q.listPlaces(year: nil, month: nil, nameContains: nil)
+        #expect(after.first { $0.id == places[0].id }?.name == nil)
+        #expect(after.first { $0.id == places[0].id }?.country == nil)
+        #expect(after.first { $0.id == places[1].id }?.name == "My Secret Spot")
+        #expect(after.first { $0.id == places[1].id }?.country == "India")
+        #expect(after.first { $0.id == places[1].id }?.nameIsManual == true)
+    }
 }
 
 @Suite struct QueryTests {

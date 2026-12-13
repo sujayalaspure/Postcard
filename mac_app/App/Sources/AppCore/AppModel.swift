@@ -396,6 +396,7 @@ public final class AppModel {
 
     public func removeFolder(path: String) {
         guard let service, !isScanning else { return }
+        stopNaming()
         do {
             try service.removeFolder(path: path, settings: settings.scan)
             reload()
@@ -420,7 +421,9 @@ public final class AppModel {
     /// Scans the given folders (all library folders when nil). Offline folders are skipped.
     public func startScan(folders: [String]? = nil) {
         guard let service, !isScanning else { return }
-        // Indexing reads the same drives and media rows; it resumes after the scan.
+        // Stop naming and indexing before scanning: rebuildPlaces reassigns place row IDs, and
+        // indexing reads the same drives and media rows. Both resume after the scan.
+        stopNaming()
         cancelVisualIndex()
         let handle: ScanHandle
         do { handle = try service.startScan(folders: folders, settings: settings.scan) } catch {
@@ -460,6 +463,7 @@ public final class AppModel {
             self?.scanState?.isRunning = false
             self?.scanHandle = nil
             self?.reload()
+            while self?.namingTask != nil { try? await Task.sleep(for: .milliseconds(50)) }
             self?.startNamingIfEnabled()
             // The cancelled indexer may still be winding down; start once it has.
             while self?.visualIndexTask != nil { try? await Task.sleep(for: .milliseconds(200)) }
@@ -490,7 +494,7 @@ public final class AppModel {
 
     /// Starts background reverse geocoding for unnamed places (if enabled in settings).
     public func startNamingIfEnabled() {
-        guard settings.geocodingEnabled, namingTask == nil, let store else { return }
+        guard settings.geocodingEnabled, !isScanning, namingTask == nil, let store else { return }
         let namer = PlaceNamer(store: store)
         namingState = NamingState(isRunning: true, named: 0, total: 0)
         let (updates, continuation) = AsyncStream.makeStream(of: (Int, Int).self, bufferingPolicy: .bufferingNewest(1))
@@ -515,6 +519,29 @@ public final class AppModel {
 
     public func stopNaming() {
         namingTask?.cancel()
+    }
+
+    /// Clears geocoder-assigned place names (keeping manual names) and looks them up again.
+    public func refreshPlaceNames() {
+        guard settings.geocodingEnabled, !isScanning, let store else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            await self.stopNamingAndWait()
+            guard !self.isScanning else { return }
+            do {
+                _ = try store.clearAutomaticPlaceNames()
+                self.reload()
+                self.startNamingIfEnabled()
+            } catch {
+                self.alertMessage = "Could not refresh place names: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func stopNamingAndWait() async {
+        guard let task = namingTask else { return }
+        task.cancel()
+        await task.value
     }
 
     // MARK: Trip names
@@ -644,6 +671,7 @@ public final class AppModel {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let settings = self.settings.scan
         Task { [weak self] in
+            await self?.stopNamingAndWait()
             let result = await Task.detached { () -> Result<ImportSummary, Error> in
                 Result {
                     legacy ? try LibraryInterchange.importLegacyTravelData(store: store, from: url, settings: settings)

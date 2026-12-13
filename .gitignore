@@ -33,3 +33,5 @@ Thumbs.db
 
 # Atomic-save temp file
 .extraction_cache.json.tmp
+brag-output/
+medium_series/

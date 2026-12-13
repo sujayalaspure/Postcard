@@ -4,17 +4,27 @@
 import CoreLocation
 import Foundation
 import MapKit
+import TLEExtraction
 import TLEModels
 import TLEStore
 
 public final class PlaceNamer: Sendable {
     public let store: LibraryStore
     private let requestsPerMinute: Int
+    typealias GeocodeFn = @Sendable (_ latitude: Double, _ longitude: Double) async throws -> Geocoded
+    private let geocodeFn: GeocodeFn
 
     /// - Parameter requestsPerMinute: geocoder rate limit (Apple allows roughly 50/min).
-    public init(store: LibraryStore, requestsPerMinute: Int = 40) {
+    public convenience init(store: LibraryStore, requestsPerMinute: Int = 40) {
+        self.init(store: store, requestsPerMinute: requestsPerMinute, geocodeFn: { lat, lon in
+            try await Self.geocode(latitude: lat, longitude: lon)
+        })
+    }
+
+    init(store: LibraryStore, requestsPerMinute: Int = 40, geocodeFn: @escaping GeocodeFn) {
         self.store = store
         self.requestsPerMinute = max(1, requestsPerMinute)
+        self.geocodeFn = geocodeFn
     }
 
     struct Geocoded: Sendable {
@@ -35,11 +45,12 @@ public final class PlaceNamer: Sendable {
         let total = unnamed.count
 
         // Names already known for a cluster (any month), so those places need no request.
-        var known: [String: Geocoded] = [:]
+        var known: [String: (geo: Geocoded, coord: Coordinate)] = [:]
         if let all = try? store.makeQueries().allPlaces() {
             for p in all {
                 if let name = p.name, !name.isEmpty, known[p.clusterID] == nil || p.nameIsManual {
-                    known[p.clusterID] = Geocoded(name: name, country: p.country)
+                    known[p.clusterID] = (Geocoded(name: name, country: p.country),
+                                          Coordinate(latitude: p.latitude, longitude: p.longitude))
                 }
             }
         }
@@ -54,16 +65,23 @@ public final class PlaceNamer: Sendable {
             if Task.isCancelled { break }
             if failed.contains(place.clusterID) { continue }
 
-            var result = known[place.clusterID]
+            let here = Coordinate(latitude: place.latitude, longitude: place.longitude)
+            var result: Geocoded?
+            if let entry = known[place.clusterID], Haversine.distanceKm(entry.coord, here) <= 15.0 {
+                result = entry.geo
+            }
             if result == nil {
                 result = await geocodeWithRetry(latitude: place.latitude, longitude: place.longitude,
                                                 interval: interval, lastRequest: &lastRequest)
                 if Task.isCancelled { break }
                 guard let r = result, r.name != nil else { failed.insert(place.clusterID); continue }
-                known[place.clusterID] = r
+                known[place.clusterID] = (r, here)
             }
             guard let r = result, let name = r.name else { continue }
-            if (try? store.setPlaceName(id: place.id, name: name, country: r.country)) == true {
+            // Match by stable (cluster_id, month) + coordinate rather than integer `id`, because
+            // a concurrent `replacePlaces` deletes and reassigns all row IDs.
+            if (try? store.setPlaceName(clusterID: place.clusterID, month: place.month, near: here,
+                                        name: name, country: r.country)) == true {
                 named += 1
                 progress(named, total)
             }
@@ -86,7 +104,7 @@ public final class PlaceNamer: Sendable {
             if Task.isCancelled { return nil }
             lastRequest = .now
             do {
-                return try await Self.geocode(latitude: latitude, longitude: longitude)
+                return try await geocodeFn(latitude, longitude)
             } catch GeocodeFailure.noResult {
                 return nil
             } catch is CancellationError {
@@ -118,16 +136,20 @@ public final class PlaceNamer: Sendable {
     @available(macOS 26, *)
     private static func geocodeWithMapKit(_ location: CLLocation) async throws -> Geocoded {
         guard let request = MKReverseGeocodingRequest(location: location) else { throw GeocodeFailure.noResult }
-        let box = CancelBox { request.cancel() }
+        // MKReverseGeocodingRequest.cancel() suppresses the completion handler, so resume with
+        // CancellationError immediately on cancel via OnceContinuation.
+        let cancelState = CancelState { request.cancel() }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Geocoded, Error>) in
+                let once = OnceContinuation(cont)
+                guard cancelState.arm(onCancel: { once.resume(with: .failure(CancellationError())) }) else { return }
                 request.getMapItems { items, error in
                     if let error {
-                        cont.resume(throwing: classify(error))
+                        once.resume(with: .failure(classify(error)))
                         return
                     }
                     guard let item = items?.first, let reps = item.addressRepresentations else {
-                        cont.resume(throwing: GeocodeFailure.noResult)
+                        once.resume(with: .failure(GeocodeFailure.noResult))
                         return
                     }
                     var name = reps.cityName
@@ -137,31 +159,37 @@ public final class PlaceNamer: Sendable {
                             .map { $0.trimmingCharacters(in: .whitespaces) }
                     }
                     if name?.isEmpty == true { name = nil }
-                    cont.resume(returning: Geocoded(name: name, country: reps.regionName))
+                    once.resume(with: .success(Geocoded(name: name, country: reps.regionName)))
                 }
             }
         } onCancel: {
-            box.cancel()
+            cancelState.cancel()
         }
     }
 
     private static func geocodeWithCoreLocation(_ location: CLLocation) async throws -> Geocoded {
         let geocoder = CLGeocoder()
-        let box = CancelBox { geocoder.cancelGeocode() }
+        let cancelState = CancelState { geocoder.cancelGeocode() }
         return try await withTaskCancellationHandler {
-            do {
-                let marks = try await geocoder.reverseGeocodeLocation(location)
-                guard let mark = marks.first else { throw GeocodeFailure.noResult }
-                let name = [mark.locality, mark.subAdministrativeArea, mark.administrativeArea]
-                    .compactMap { $0 }.first { !$0.isEmpty }
-                return Geocoded(name: name, country: mark.country)
-            } catch let error as GeocodeFailure {
-                throw error
-            } catch {
-                throw classify(error)
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Geocoded, Error>) in
+                let once = OnceContinuation(cont)
+                guard cancelState.arm(onCancel: { once.resume(with: .failure(CancellationError())) }) else { return }
+                geocoder.reverseGeocodeLocation(location) { marks, error in
+                    if let error {
+                        once.resume(with: .failure(classify(error)))
+                        return
+                    }
+                    guard let mark = marks?.first else {
+                        once.resume(with: .failure(GeocodeFailure.noResult))
+                        return
+                    }
+                    let name = [mark.locality, mark.subAdministrativeArea, mark.administrativeArea]
+                        .compactMap { $0 }.first { !$0.isEmpty }
+                    once.resume(with: .success(Geocoded(name: name, country: mark.country)))
+                }
             }
         } onCancel: {
-            box.cancel()
+            cancelState.cancel()
         }
     }
 
@@ -183,10 +211,52 @@ public final class PlaceNamer: Sendable {
     }
 }
 
-/// Lets the cancellation handler reach a non-Sendable framework object (cancel is thread-safe).
-private final class CancelBox: @unchecked Sendable {
-    let cancel: () -> Void
-    init(_ cancel: @escaping () -> Void) { self.cancel = cancel }
+/// Ensures a CheckedContinuation is resumed exactly once even when cancellation races with a callback.
+private final class OnceContinuation<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cont: CheckedContinuation<T, Error>?
+
+    init(_ cont: CheckedContinuation<T, Error>) { self.cont = cont }
+
+    func resume(with result: Result<T, Error>) {
+        lock.lock()
+        let c = cont
+        cont = nil
+        lock.unlock()
+        c?.resume(with: result)
+    }
+}
+
+/// Coordinates Task cancellation with framework cancel calls and continuation resumption.
+private final class CancelState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    private let cancelAction: () -> Void
+    private var resumeCancel: (() -> Void)?
+
+    init(_ cancelAction: @escaping () -> Void) { self.cancelAction = cancelAction }
+
+    func arm(onCancel: @escaping () -> Void) -> Bool {
+        lock.lock()
+        let alreadyCancelled = cancelled
+        if !alreadyCancelled { resumeCancel = onCancel }
+        lock.unlock()
+        if alreadyCancelled { onCancel() }
+        return !alreadyCancelled
+    }
+
+    func cancel() {
+        lock.lock()
+        let first = !cancelled
+        cancelled = true
+        let resume = resumeCancel
+        resumeCancel = nil
+        lock.unlock()
+        if first {
+            cancelAction()
+            resume?()
+        }
+    }
 }
 
 private extension Duration {

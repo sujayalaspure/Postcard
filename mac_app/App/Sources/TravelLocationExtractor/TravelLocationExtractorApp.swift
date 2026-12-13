@@ -201,7 +201,9 @@ struct AppCommands: Commands {
                 .keyboardShortcut("p", modifiers: [.command, .shift])
             Divider()
             Button("Name Places Now") { model.startNamingIfEnabled() }
-                .disabled(!model.settings.geocodingEnabled)
+                .disabled(!model.settings.geocodingEnabled || model.isScanning || model.namingState?.isRunning == true)
+            Button("Refresh Automatic Place Names") { model.refreshPlaceNames() }
+                .disabled(!model.settings.geocodingEnabled || model.isScanning)
         }
     }
 }
