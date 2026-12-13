@@ -20,7 +20,11 @@ public struct MomentThumbnail: View {
         ZStack(alignment: .bottomTrailing) {
             Rectangle().fill(.quaternary)
             if let image {
-                Image(nsImage: image).resizable().scaledToFill()
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: width, height: height)
+                    .clipped()
             } else {
                 Image(systemName: moment.isVideo ? "film" : "photo").foregroundStyle(.secondary)
             }

@@ -68,11 +68,17 @@ public final class AppModel {
     public var mcpAllowWrites = false { didSet { persist(mcpAllowWrites, key: MCPSettings.allowWritesKey) } }
     public var selectedPlaceID: Int64? {
         didSet {
+            guard selectedPlaceID != oldValue else { return }
+            let prevTrip = selectedTripID
             // Clicking a place highlights the trip it belongs to: if the trip picked in the
             // Trips panel doesn't contain this place, switch to the place's own trip.
-            guard let place = selectedPlaceID, place != oldValue else { return }
-            if let id = selectedTripID, trips.first(where: { $0.id == id })?.placeIDs.contains(place) == true { return }
-            selectedTripID = trips.last { $0.placeIDs.contains(place) }?.id
+            if let place = selectedPlaceID {
+                let kept = selectedTripID.flatMap { id in trips.first(where: { $0.id == id }) }?.placeIDs.contains(place) == true
+                if !kept {
+                    selectedTripID = trips.last { $0.placeIDs.contains(place) }?.id
+                }
+            }
+            PerfLog.event("MODEL", "selectedPlaceID \(oldValue.map(String.init) ?? "nil") -> \(selectedPlaceID.map(String.init) ?? "nil") trip \(prevTrip ?? "nil") -> \(selectedTripID ?? "nil")")
         }
     }
     /// Trip chosen in the Trips panel (nil = all trips).
@@ -95,6 +101,7 @@ public final class AppModel {
 
     /// Focuses a trip (nil = all trips), makes sure routes are visible and zooms to it.
     public func focusTrip(_ trip: Trip?) {
+        PerfLog.event("MODEL", "focusTrip \(trip?.id ?? "nil") stops=\(trip?.stops.count ?? 0)")
         selectedTripID = trip?.id
         if let trip {
             settings.showRoute = true
@@ -211,8 +218,10 @@ public final class AppModel {
     }
 
     public func search(_ query: String) -> [SearchResult] {
-        SearchEngine.search(query, places: places, trips: allTrips(), folders: folderIndex,
-                            placeNotes: placeAnnotations.compactMapValues(\.note))
+        PerfLog.measure("AppModel.search", slowMs: 12, detail: "len=\(query.count)") {
+            SearchEngine.search(query, places: places, trips: allTrips(), folders: folderIndex,
+                                placeNotes: placeAnnotations.compactMapValues(\.note))
+        }
     }
 
     /// Acts on a search result: shows it on the map (adjusting the filter if it's hidden).
@@ -247,11 +256,13 @@ public final class AppModel {
 
     /// - Parameter dataChanged: false when only the filter changed (all trips stay the same).
     private func rebuildTrips(dataChanged: Bool = true) {
-        if dataChanged { cachedAllTrips = assembleTrips() }
-        let filter = self.filter
-        let new = filter.isActive ? assembleTrips { filter.matches(month: $0.month) } : cachedAllTrips
-        if new != trips { trips = new }
-        if let id = selectedTripID, !trips.contains(where: { $0.id == id }) { selectedTripID = nil }
+        PerfLog.measure("AppModel.rebuildTrips", slowMs: 12, detail: "dataChanged=\(dataChanged)") {
+            if dataChanged { cachedAllTrips = assembleTrips() }
+            let filter = self.filter
+            let new = filter.isActive ? assembleTrips { filter.matches(month: $0.month) } : cachedAllTrips
+            if new != trips { trips = new }
+            if let id = selectedTripID, !trips.contains(where: { $0.id == id }) { selectedTripID = nil }
+        }
     }
 
     /// The trip to emphasise: the one picked in the Trips menu, else the trip containing the
@@ -271,6 +282,8 @@ public final class AppModel {
 
     /// Opens (or creates) the library database and loads everything. Call once at launch.
     public func load(databaseURL: URL? = nil) {
+        PerfLog.startWatchdog()
+        let start = ContinuousClock.now
         do {
             // TLE_LIBRARY_PATH lets you open a different library (e.g. a test database).
             let override = ProcessInfo.processInfo.environment["TLE_LIBRARY_PATH"].map { URL(fileURLWithPath: $0) }
@@ -292,6 +305,7 @@ public final class AppModel {
             if let pid = env["TLE_SELECT_PLACE"].flatMap({ Int64($0) }) { self.selectedPlaceID = pid }
             observeDriveMounts()
             startVisualIndexIfEnabled()
+            PerfLog.event("MODEL", String(format: "load complete %.1fms places=%d trips=%d", PerfLog.elapsedMs(since: start), places.count, trips.count))
         } catch {
             alertMessage = "Could not open the library: \(error.localizedDescription)"
         }
@@ -300,25 +314,27 @@ public final class AppModel {
     /// Re-reads folders, places and status from the database.
     public func reload() {
         guard let queries else { return }
-        do {
-            // Reloads often find nothing new (app activation, naming progress): keep the old arrays
-            // so views watching them don't redraw.
-            let newPlaces = try queries.allPlaces()
-            if newPlaces != places { places = newPlaces }
-            let newTimeline = try queries.visitTimeline()
-            if newTimeline != timeline { timeline = newTimeline }
-            matchPlaceAnnotations()
-            folderIndexIsStale = true
-            refreshFilteredPlaces()
-            rebuildTrips()
-            libraryStatus = try queries.libraryStatus()
-            folders = libraryStatus?.folders ?? []
-            let years = Array(Set(places.compactMap { Int($0.month.prefix(4)) })).sorted()
-            if years != availableYears { availableYears = years }
-            if let id = selectedPlaceID, !places.contains(where: { $0.id == id }) { selectedPlaceID = nil }
-            Task { await refreshFolderIndexCounts() }
-        } catch {
-            alertMessage = "Could not read the library: \(error.localizedDescription)"
+        PerfLog.measure("AppModel.reload", slowMs: 0, detail: "places=\(places.count) trips=\(trips.count)") {
+            do {
+                // Reloads often find nothing new (app activation, naming progress): keep the old arrays
+                // so views watching them don't redraw.
+                let newPlaces = try queries.allPlaces()
+                if newPlaces != places { places = newPlaces }
+                let newTimeline = try queries.visitTimeline()
+                if newTimeline != timeline { timeline = newTimeline }
+                matchPlaceAnnotations()
+                folderIndexIsStale = true
+                refreshFilteredPlaces()
+                rebuildTrips()
+                libraryStatus = try queries.libraryStatus()
+                folders = libraryStatus?.folders ?? []
+                let years = Array(Set(places.compactMap { Int($0.month.prefix(4)) })).sorted()
+                if years != availableYears { availableYears = years }
+                if let id = selectedPlaceID, !places.contains(where: { $0.id == id }) { selectedPlaceID = nil }
+                Task { await refreshFolderIndexCounts() }
+            } catch {
+                alertMessage = "Could not read the library: \(error.localizedDescription)"
+            }
         }
     }
 
@@ -346,9 +362,11 @@ public final class AppModel {
     /// Same as `media(inPlace:)` but runs the query off the main actor (large places).
     public func loadMedia(inPlace placeID: Int64) async -> [MediaSummary] {
         guard let queries else { return [] }
-        return await Task.detached(priority: .userInitiated) {
-            (try? queries.media(inPlace: placeID)) ?? []
-        }.value
+        return await PerfLog.measureAsync("AppModel.loadMedia", slowMs: 25, detail: "place=\(placeID)") {
+            await Task.detached(priority: .userInitiated) {
+                (try? queries.media(inPlace: placeID)) ?? []
+            }.value
+        }
     }
 
     public func yearSummary(year: Int) -> YearSummary? {

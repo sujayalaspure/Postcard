@@ -228,6 +228,7 @@ public struct PlaceDetailView: View {
     // MARK: Data
 
     private func load() async {
+        let start = ContinuousClock.now
         if loadedPlaceID != placeID {
             // Another place: drop the old grid right away instead of showing it until the new
             // items arrive.
@@ -243,13 +244,17 @@ public struct PlaceDetailView: View {
         if let selection, !loaded.contains(where: { $0.id == selection }) { self.selection = nil }
         rebuild()
         await refreshOffline()
+        PerfLog.recordIfSlow("PlaceDetailView.load", since: start, slowMs: 0,
+                             detail: "place=\(placeID) items=\(loaded.count) offline=\(offline.count)")
     }
 
     private func refreshOffline() async {
         let paths = items.map(\.media.path)
-        let missing = await Task.detached(priority: .utility) {
-            Set(paths.filter { !FileManager.default.fileExists(atPath: $0) })
-        }.value
+        let missing = await PerfLog.measureAsync("PlaceDetailView.refreshOffline", slowMs: 50, detail: "count=\(paths.count)") {
+            await Task.detached(priority: .utility) {
+                Set(paths.filter { !FileManager.default.fileExists(atPath: $0) })
+            }.value
+        }
         if missing != offline { offline = missing }
     }
 

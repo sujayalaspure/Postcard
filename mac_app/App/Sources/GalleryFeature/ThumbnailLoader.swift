@@ -1,3 +1,4 @@
+import AppCore
 import AppKit
 import CryptoKit
 import Foundation
@@ -70,8 +71,11 @@ final class ThumbnailLoader: @unchecked Sendable {
 
         await limiter.acquire()
         if Task.isCancelled { await limiter.release(); return nil }
+        let start = ContinuousClock.now
         let generated = await generate(path: path, pixels: pixels)
         await limiter.release()
+        PerfLog.recordIfSlow("ThumbnailLoader.generate", since: start, slowMs: 120,
+                             detail: "\((path as NSString).lastPathComponent) px=\(pixels)")
         guard let (image, jpeg) = generated else { return nil }
         if let url = diskURL(key) { try? jpeg.write(to: url, options: .atomic) }
         store(image, key: key, pixels: pixels)

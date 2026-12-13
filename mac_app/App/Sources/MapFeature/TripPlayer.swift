@@ -36,11 +36,11 @@ struct PlaybackStop: Identifiable, Sendable {
     var left: String
 }
 
-struct StopThumb: Identifiable {
-    let id: String
-    let url: URL
-    let image: NSImage
-    let isVideo: Bool
+struct StopThumb: Identifiable, Hashable {
+    let media: MediaSummary
+    var id: String { media.path }
+    var url: URL { URL(fileURLWithPath: media.path) }
+    var isVideo: Bool { media.kind == .video }
 }
 
 @MainActor @Observable
@@ -98,9 +98,11 @@ final class TripPlayer {
     // MARK: Commands
 
     func start(_ trip: Trip, model: AppModel) {
+        PerfLog.event("PLAYER", "start trip=\(trip.id) rawStops=\(trip.stops.count)")
         cancelTasks()
         let stops = Self.compress(trip)
         guard !stops.isEmpty else { return }
+        PerfLog.event("PLAYER", "compressed stops=\(stops.count)")
         self.trip = trip
         self.model = model
         self.stops = stops
@@ -156,6 +158,7 @@ final class TripPlayer {
 
     /// Exits playback; the map goes back to showing the whole trip.
     func stop(restoreCamera: Bool = true) {
+        PerfLog.event("PLAYER", "stop restoreCamera=\(restoreCamera) phase=\(phase) index=\(index) thumbs=\(thumbs.count)")
         let coordinates = trip?.coordinates ?? []
         cancelTasks()
         phase = .idle
@@ -300,6 +303,7 @@ final class TripPlayer {
     // MARK: Camera choreography
 
     private func flight(to i: Int) async throws {
+        PerfLog.event("PLAYER", "flight stop=\(i)/\(stops.count) places=\(stops[i].placeIDs)")
         phase = .flying
         arrived = false
         dwellFraction = 0
@@ -435,8 +439,9 @@ final class TripPlayer {
         return loaded
     }
 
-    /// Up to six photos (videos last) taken during the stop, else any from its places.
+    /// All viewable photos and videos taken during the stop (chronological), else any from its places.
     private func pick(for stop: PlaybackStop) async -> [MediaSummary] {
+        let start = ContinuousClock.now
         var all: [MediaSummary] = []
         for id in stop.placeIDs { all += await media(inPlace: id) }
         let from = String(stop.arrived.prefix(19)), to = String(stop.left.prefix(19))
@@ -446,40 +451,42 @@ final class TripPlayer {
             return t >= from && t <= to
         }
         let pool = inWindow.isEmpty ? all : inWindow
-        func byTime(_ a: MediaSummary, _ b: MediaSummary) -> Bool { (a.capturedAt ?? "") < (b.capturedAt ?? "") }
-        let ordered = pool.filter { $0.kind == .photo }.sorted(by: byTime) + pool.filter { $0.kind == .video }.sorted(by: byTime)
-        var available: [MediaSummary] = []
-        for item in ordered {
-            if let model, model.isAvailable(path: item.path) { available.append(item) }
-            if available.count >= 60 { break }
-        }
-        let limit = 6
-        guard available.count > limit else { return available }
-        // Spread the choice over the stop instead of taking the first few.
-        let photos = available.filter { $0.kind == .photo }
-        let source = photos.count >= limit ? photos : available
-        return (0..<limit).map { source[$0 * source.count / limit] }
+        let hidden: Set<String> = ["insv", "insp"]
+        let ordered = pool
+            .filter { !hidden.contains(URL(fileURLWithPath: $0.path).pathExtension.lowercased()) }
+            .sorted { ($0.capturedAt ?? "") < ($1.capturedAt ?? "") }
+        let available = await Task.detached(priority: .userInitiated) {
+            ordered.filter { FileManager.default.fileExists(atPath: $0.path) }
+        }.value
+        PerfLog.recordIfSlow("TripPlayer.pick", since: start, slowMs: 0,
+                             detail: "stop=\(stop.id) all=\(all.count) pool=\(pool.count) avail=\(available.count)")
+        return available
     }
 
-    private func thumbnail(for item: MediaSummary) async -> NSImage? {
+    func thumbnail(for item: MediaSummary) async -> NSImage? {
         if let cached = imageCache[item.path] { return cached }
+        let start = ContinuousClock.now
         let request = QLThumbnailGenerator.Request(fileAt: URL(fileURLWithPath: item.path),
                                                    size: CGSize(width: 160, height: 160),
                                                    scale: 2, representationTypes: .thumbnail)
-        guard let representation = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) else { return nil }
+        guard let representation = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) else {
+            PerfLog.recordIfSlow("TripPlayer.thumbFail", since: start, slowMs: 50, detail: item.path)
+            return nil
+        }
         let cg = representation.cgImage
         let image = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
         if imageCache.count > 400 { imageCache.removeAll() }
         imageCache[item.path] = image
+        PerfLog.recordIfSlow("TripPlayer.thumbnail", since: start, slowMs: 80, detail: (item.path as NSString).lastPathComponent)
         return image
     }
 
-    /// Starts preparing the destination's photos while the camera is still flying.
+    /// Starts preparing the destination's first visible photos while the camera is still flying.
     private func warm(stop: PlaybackStop) {
         warmTask?.cancel()
         warmTask = Task { [weak self] in
             guard let self else { return }
-            for item in await pick(for: stop) {
+            for item in (await pick(for: stop)).prefix(12) {
                 if Task.isCancelled { return }
                 _ = await thumbnail(for: item)
             }
@@ -490,13 +497,10 @@ final class TripPlayer {
         thumbTask?.cancel()
         thumbTask = Task { [weak self] in
             guard let self else { return }
-            for item in await pick(for: stop) {
-                if Task.isCancelled { return }
-                guard let image = await thumbnail(for: item), !Task.isCancelled else { continue }
-                withAnimation(.easeOut(duration: 0.3)) {
-                    thumbs.append(StopThumb(id: item.path, url: URL(fileURLWithPath: item.path),
-                                            image: image, isVideo: item.kind == .video))
-                }
+            let items = await pick(for: stop)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.2)) {
+                thumbs = items.map(StopThumb.init)
             }
         }
     }

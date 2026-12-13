@@ -35,6 +35,7 @@ struct TravelLocationExtractorApp: App {
 /// executable (e.g. `swift run` or from Xcode without a bundle).
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        PerfLog.startWatchdog()
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -160,6 +161,15 @@ struct AppCommands: Commands {
         }
         CommandGroup(replacing: .help) {
             Button("Privacy & Safety FAQ") { model.showFAQ = true }
+            Button("Reveal Performance Log") {
+                PerfLog.event("APP", "reveal perf log")
+                if !FileManager.default.fileExists(atPath: PerfLog.logFileURL.path) {
+                    try? FileManager.default.createDirectory(at: PerfLog.logFileURL.deletingLastPathComponent(),
+                                                             withIntermediateDirectories: true)
+                    FileManager.default.createFile(atPath: PerfLog.logFileURL.path, contents: Data())
+                }
+                NSWorkspace.shared.activateFileViewerSelecting([PerfLog.logFileURL])
+            }
             Button("Built by \(Credits.author) on Instagram") { NSWorkspace.shared.open(Credits.instagram) }
         }
         CommandGroup(replacing: .newItem) {

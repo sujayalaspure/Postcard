@@ -273,6 +273,7 @@ extension AppModel {
         let query = MomentQuery.parse(raw, places: places)
         guard settings.visualSearchEnabled, let service = visualSearch, let store,
               query.visual.count >= 3, DateQuery.parse(query.visual) == nil else { return ([], query) }
+        let start = ContinuousClock.now
         let result = await Task.detached(priority: .userInitiated) { () -> [Moment] in
             var filter = FrameSearchFilter()
             if query.hasScope {
@@ -281,13 +282,15 @@ extension AppModel {
             let results = (try? service.search(query.visual, limit: 12, minScore: Self.momentMinScore, filter: filter)) ?? []
             return results.map(Moment.init)
         }.value
+        PerfLog.recordIfSlow("AppModel.searchMoments", since: start, slowMs: 0,
+                             detail: "len=\(raw.count) hits=\(result.count)")
         return (result, query)
     }
 
-    /// Opens the moment player on `moments[index]`.
+    /// Opens the moment player on `moments[index]`, preserving the active search behind it.
     public func play(_ moments: [Moment], at index: Int) {
         guard moments.indices.contains(index) else { return }
-        showSearch = false
+        PerfLog.event("SEARCH", "play moment index=\(index)/\(moments.count)")
         momentPlayback = MomentPlayback(moments: moments, index: index)
     }
 
@@ -298,6 +301,7 @@ extension AppModel {
             return
         }
         momentPlayback = nil
+        showSearch = false
         if !filter.matches(month: place.month) { filter = PlaceFilter() }
         showTripsPanel = false
         selectedPlaceID = id

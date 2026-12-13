@@ -48,6 +48,11 @@ struct ScrollZoomCatcher: NSViewRepresentable {
                 guard let self, self.isEnabled, let window = self.window, event.window === window else { return event }
                 let point = self.convert(event.locationInWindow, from: nil)
                 guard self.bounds.contains(point) else { return event }
+                // Let scroll views on top of the map (e.g. playback photo strip) handle their own scrolling.
+                if let hit = window.contentView?.hitTest(event.locationInWindow),
+                   Self.hasScrollViewAncestor(hit) {
+                    return event
+                }
                 // Ignore the momentum tail of a trackpad flick to avoid overshooting.
                 guard event.momentumPhase.isEmpty else { return nil }
                 let delta = event.scrollingDeltaY
@@ -63,6 +68,15 @@ struct ScrollZoomCatcher: NSViewRepresentable {
         func stopMonitoring() {
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
+        }
+
+        private static func hasScrollViewAncestor(_ view: NSView) -> Bool {
+            var current: NSView? = view
+            while let v = current {
+                if v is NSScrollView { return true }
+                current = v.superview
+            }
+            return false
         }
         // Monitors are removed when the view leaves its window or is dismantled by SwiftUI.
     }

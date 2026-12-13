@@ -21,6 +21,7 @@ public final class CoverImageCache {
         let key = "\(bucket)|\(path)" as NSString
         if let hit = cache.object(forKey: key) { return hit }
         if let task = inFlight[key as String] { return await task.value }
+        let start = ContinuousClock.now
         let task = Task<NSImage?, Never> {
             // Off the main actor: the file check can stall on a slow or sleeping drive.
             let cgImage = await Task.detached(priority: .userInitiated) { () -> CGImage? in
@@ -35,6 +36,8 @@ public final class CoverImageCache {
         inFlight[key as String] = task
         let image = await task.value
         inFlight[key as String] = nil
+        PerfLog.recordIfSlow("CoverImageCache.image", since: start, slowMs: 120,
+                             detail: "\((path as NSString).lastPathComponent) px=\(bucket)")
         if let image { cache.setObject(image, forKey: key) }
         return image
     }

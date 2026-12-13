@@ -6,8 +6,10 @@ import AppCore
 import AppKit
 import QuickLook
 import SwiftUI
+import TLEModels
 
 struct PlaybackOverlay: View {
+    @Environment(AppModel.self) private var model
     @Bindable var player: TripPlayer
     let trip: Trip
 
@@ -69,32 +71,66 @@ struct PlaybackOverlay: View {
     // MARK: Photos
 
     private var strip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+        ScrollView(.horizontal, showsIndicators: true) {
+            LazyHStack(spacing: 8) {
                 ForEach(player.thumbs) { thumb in
-                    Button { player.preview(thumb) } label: {
-                        Image(nsImage: thumb.image)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 96, height: 72)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .overlay(alignment: .bottomLeading) {
-                                if thumb.isVideo {
-                                    Image(systemName: "video.fill")
-                                        .font(.caption2).foregroundStyle(.white)
-                                        .padding(4).shadow(radius: 2)
-                                }
-                            }
-                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.white.opacity(0.25)))
-                    }
-                    .buttonStyle(.plain)
-                    .help("Open with Quick Look")
-                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                    StopThumbCell(thumb: thumb, player: player)
+                        .contextMenu { thumbMenu(for: thumb) }
                 }
             }
             .padding(.vertical, 1)
         }
-        .frame(height: 74)
+        .id(player.currentStop?.id)
+        .frame(height: 76)
+    }
+
+    @ViewBuilder
+    private func thumbMenu(for thumb: StopThumb) -> some View {
+        Button("Open", systemImage: "eye") { player.preview(thumb) }
+        Button("Reveal in Finder", systemImage: "folder") {
+            player.pause()
+            model.revealInFinder(paths: [thumb.media.path])
+        }
+        Button("Copy Path", systemImage: "doc.on.doc") { copyPath(thumb.media.path) }
+        Divider()
+        if let place = place(for: thumb) {
+            Button("Set as Place Cover", systemImage: "photo.artframe") {
+                model.setPlaceCover(place, path: thumb.media.path)
+            }
+        }
+        Button("Set as Cover of Trip “\(trip.displayTitle)”", systemImage: "suitcase.rolling") {
+            model.setTripCover(trip, path: thumb.media.path)
+        }
+        if captureText(thumb.media) != nil || gpsSourceText(thumb.media) != nil {
+            Divider()
+            if let t = captureText(thumb.media) { Text("Captured \(t)") }
+            if let g = gpsSourceText(thumb.media) { Text("GPS: \(g)") }
+        }
+    }
+
+    private func place(for thumb: StopThumb) -> PlaceSummary? {
+        guard let id = thumb.media.placeID else { return nil }
+        return model.places.first { $0.id == id }
+    }
+
+    private func copyPath(_ path: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(path, forType: .string)
+    }
+
+    private func captureText(_ media: MediaSummary) -> String? {
+        guard let s = media.capturedAt, s.count >= 19 else { return media.capturedAt }
+        return String(s.prefix(19)).replacingOccurrences(of: "T", with: " ")
+    }
+
+    private func gpsSourceText(_ media: MediaSummary) -> String? {
+        switch media.gpsSource {
+        case .metadata: "Embedded metadata"
+        case .srt: "Video subtitle (SRT) file"
+        case .exiftool: "Read with exiftool"
+        case .inferred: "Location inferred from nearby photos"
+        case nil: nil
+        }
     }
 
     // MARK: Controls
@@ -160,6 +196,46 @@ struct PlaybackOverlay: View {
             Button("Done") { player.stop() }
         }
         .controlSize(.regular)
+    }
+}
+
+private struct StopThumbCell: View {
+    let thumb: StopThumb
+    let player: TripPlayer
+    @State private var image: NSImage?
+
+    var body: some View {
+        Button { player.preview(thumb) } label: {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(.quaternary)
+                if let image {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 96, height: 72)
+                        .clipped()
+                } else {
+                    Image(systemName: thumb.isVideo ? "video" : "photo")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 96, height: 72)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(alignment: .bottomLeading) {
+                if thumb.isVideo {
+                    Image(systemName: "video.fill")
+                        .font(.caption2).foregroundStyle(.white)
+                        .padding(4).shadow(radius: 2)
+                }
+            }
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.white.opacity(0.25)))
+        }
+        .buttonStyle(.plain)
+        .help("Open with Quick Look")
+        .task(id: thumb.id) {
+            image = await player.thumbnail(for: thumb.media)
+        }
     }
 }
 

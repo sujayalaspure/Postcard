@@ -20,6 +20,14 @@ public struct MapScreen: View {
     public init() {}
 
     public var body: some View {
+        PerfLog.measure("MapScreen.body", slowMs: 16,
+                        detail: "places=\(model.filteredPlaces.count) trips=\(model.trips.count) playing=\(player.isActive)") {
+            mapBody
+        }
+    }
+
+    @ViewBuilder
+    private var mapBody: some View {
         let places = model.filteredPlaces
         let selection = Binding<Int64?>(
             get: { model.selectedPlaceID },
@@ -123,36 +131,45 @@ public struct MapScreen: View {
                 .padding(12)
         }
         .overlay(alignment: .bottomLeading) {
-            if let trip = focused, !player.isActive {
-                TripCard(trip: trip, placeCount: trip.placeIDs.count,
-                         onClose: { model.focusTrip(nil); model.selectedPlaceID = nil },
-                         onFit: { fit(coordinates: trip.coordinates, animated: true) },
-                         onPlay: { play(trip) })
-                    .padding(12)
-                    .padding(.bottom, 24)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            Group {
+                if let trip = focused, !player.isActive {
+                    TripCard(trip: trip, placeCount: trip.placeIDs.count,
+                             onClose: { model.focusTrip(nil); model.selectedPlaceID = nil },
+                             onFit: { fit(coordinates: trip.coordinates, animated: true) },
+                             onPlay: { play(trip) })
+                        .padding(12)
+                        .padding(.bottom, 24)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
+            .animation(.ui(reduceMotion), value: focused?.id)
+            .animation(.ui(reduceMotion, 0.3), value: player.isActive)
         }
         .overlay(alignment: .bottom) {
-            if player.isActive, let trip = player.trip {
-                PlaybackOverlay(player: player, trip: trip)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 28)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            Group {
+                if player.isActive, let trip = player.trip {
+                    PlaybackOverlay(player: player, trip: trip)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 28)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
+            .animation(.ui(reduceMotion, 0.3), value: player.isActive)
         }
-        .animation(.ui(reduceMotion), value: focused?.id)
-        .animation(.ui(reduceMotion, 0.3), value: player.isActive)
         .onAppear {
             fit(places, animated: false); hadPlaces = !places.isEmpty
             player.camera = TripPlayer.CameraDriver(
                 fit: { coordinates, duration in fit(coordinates: coordinates, animated: true, duration: duration) },
-                fly: { cam, duration in withAnimation(.easeInOut(duration: duration)) { position = .camera(cam) } })
+                fly: { cam, duration in
+                    PerfLog.event("MAP", String(format: "fly duration=%.2fs dist=%.0fm", duration, cam.distance))
+                    withAnimation(.easeInOut(duration: duration)) { position = .camera(cam) }
+                })
             handlePlayRequest()
         }
         .onDisappear { player.stop(restoreCamera: false) }
         .onChange(of: requests.pending) { _, _ in handlePlayRequest() }
         .onChange(of: focused?.id) { _, id in
+            PerfLog.event("MAP", "focusedTrip -> \(id ?? "nil") active=\(player.isActive) activeTrip=\(player.trip?.id ?? "nil")")
             // Another trip (or none) was picked: playback belongs to the old one.
             if player.isActive, id != player.trip?.id { player.stop(restoreCamera: false) }
         }
@@ -175,7 +192,14 @@ public struct MapScreen: View {
             fit(coordinates: trip.coordinates, animated: true)
         }
         .onChange(of: model.selectedPlaceID) { _, id in
-            if id != nil { player.pause() }
+            PerfLog.event("MAP", "selectedPlaceID -> \(id.map(String.init) ?? "nil") active=\(player.isActive)")
+            if let id {
+                if player.isActive, let activeTrip = player.trip, !activeTrip.placeIDs.contains(id) {
+                    player.stop(restoreCamera: false)
+                } else {
+                    player.pause()
+                }
+            }
             guard let id, let p = model.places.first(where: { $0.id == id }) else { return }
             // Pan to the place but keep the user's current zoom (and heading/pitch), so selecting
             // a marker never jumps in or out. The place panel opening narrows the map, so
@@ -283,6 +307,7 @@ public struct MapScreen: View {
 
     /// Starts playing `trip`: focuses it, turns routes on and begins the fly-through.
     private func play(_ trip: Trip) {
+        PerfLog.event("MAP", "play trip=\(trip.id) stops=\(trip.stops.count)")
         model.settings.showRoute = true
         player.start(trip, model: model)
         model.focusTrip(trip)
@@ -348,25 +373,25 @@ private struct PlaceMarkers: MapContent {
             let coord = CLLocationCoordinate2D(latitude: place.latitude, longitude: place.longitude)
             let isSelected = place.id == selectedID
             let faded = focusedPlaces.map { !$0.contains(place.id) } ?? false
-            if let cover = covers[place.id] {
-                Annotation(Self.title(for: place), coordinate: coord, anchor: .bottom) {
-                    CoverMarker(path: cover, isSelected: isSelected)
-                        .opacity(faded ? 0.4 : 1)
-                }
-                .tag(place.id)
-            } else {
-                switch style {
-                case .pins:
+            switch style {
+            case .pins:
+                if let cover = covers[place.id] {
+                    Annotation(Self.title(for: place), coordinate: coord, anchor: .bottom) {
+                        CoverMarker(path: cover, isSelected: isSelected)
+                            .opacity(faded ? 0.4 : 1)
+                    }
+                    .tag(place.id)
+                } else {
                     Marker(Self.title(for: place), systemImage: "camera.fill", coordinate: coord)
                         .tint(isSelected ? .red : (faded ? .gray.opacity(0.5) : .blue))
                         .tag(place.id)
-                case .dots:
-                    Annotation(Self.title(for: place), coordinate: coord, anchor: .center) {
-                        PlaceDot(count: place.mediaCount, maxCount: maxCount, isSelected: isSelected)
-                            .opacity(faded ? 0.35 : 1)
-                    }
-                    .tag(place.id)
                 }
+            case .dots:
+                Annotation(Self.title(for: place), coordinate: coord, anchor: .center) {
+                    PlaceDot(count: place.mediaCount, maxCount: maxCount, isSelected: isSelected)
+                        .opacity(faded ? 0.35 : 1)
+                }
+                .tag(place.id)
             }
         }
     }

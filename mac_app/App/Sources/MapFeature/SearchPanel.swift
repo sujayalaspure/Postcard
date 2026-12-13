@@ -17,8 +17,12 @@ public struct SearchPanel: View {
     @State private var momentsLoading = false
     @State private var momentTask: Task<Void, Never>?
     @State private var highlighted = 0
+    @State private var keyboardNavigating = false
     @State private var keyMonitor: Any?
+    @State private var mouseMonitor: Any?
     @FocusState private var focused: Bool
+
+    private static let gridColumns = 4
 
     public init() {}
 
@@ -54,7 +58,15 @@ public struct SearchPanel: View {
             await model.loadFolderIndex()
             refresh()
         }
-        .onChange(of: query) { _, _ in refresh() }
+        .onChange(of: query) { _, _ in
+            keyboardNavigating = false
+            refresh()
+        }
+        .onChange(of: model.momentPlayback == nil) { _, isClosed in
+            if isClosed {
+                Task { @MainActor in focused = true }
+            }
+        }
         // The focused text field's editor eats ↑/↓ (it moves the cursor) before SwiftUI's
         // onKeyPress sees them, so arrows and Esc are taken from a local key monitor instead.
         .onAppear { startKeyMonitor() }
@@ -110,41 +122,58 @@ public struct SearchPanel: View {
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2, pinnedViews: [.sectionHeaders]) {
+                    VStack(alignment: .leading, spacing: 2) {
                         ForEach(SearchResult.Kind.allCases, id: \.self) { kind in
                             let items = indexed.filter { $0.result.kind == kind }
                             if !items.isEmpty {
-                                Section {
-                                    ForEach(items, id: \.result.id) { item in
-                                        row(item.result, isHighlighted: item.index == highlighted)
-                                            .id(item.index)
-                                            .onTapGesture { model.open(item.result) }
-                                            .onHover { if $0 { highlighted = item.index } }
-                                    }
-                                } header: {
-                                    sectionHeader(kind.rawValue.uppercased())
+                                sectionHeader(kind.rawValue.uppercased())
+                                ForEach(items, id: \.index) { item in
+                                    SearchResultRow(info: describe(item.result),
+                                                    isHighlighted: item.index == highlighted)
+                                        .onTapGesture { model.open(item.result) }
+                                        .onHover { hovering in
+                                            if hovering && !keyboardNavigating {
+                                                highlighted = item.index
+                                            }
+                                        }
                                 }
                             }
                         }
                         if !moments.isEmpty {
-                            Section {
-                                ForEach(Array(moments.enumerated()), id: \.element.id) { offset, moment in
-                                    let index = results.count + offset
-                                    momentRow(moment, isHighlighted: index == highlighted)
-                                        .id(index)
-                                        .onTapGesture { model.play(moments, at: offset) }
-                                        .onHover { if $0 { highlighted = index } }
+                            sectionHeader("MOMENTS" + (momentQuery?.scope.map { " · \($0.uppercased())" } ?? ""))
+                            VStack(alignment: .leading, spacing: 8) {
+                                ForEach(Array(momentRows.enumerated()), id: \.offset) { _, rowItems in
+                                    HStack(spacing: 8) {
+                                        ForEach(rowItems, id: \.index) { item in
+                                            MomentGridCard(moment: item.moment,
+                                                           isHighlighted: item.index == highlighted)
+                                                .onTapGesture {
+                                                    highlighted = item.index
+                                                    model.play(moments, at: item.offset)
+                                                }
+                                                .onHover { hovering in
+                                                    if hovering && !keyboardNavigating {
+                                                        highlighted = item.index
+                                                    }
+                                                }
+                                        }
+                                        if rowItems.count < Self.gridColumns {
+                                            ForEach(0..<(Self.gridColumns - rowItems.count), id: \.self) { _ in
+                                                Color.clear.frame(maxWidth: .infinity)
+                                            }
+                                        }
+                                    }
                                 }
-                            } header: {
-                                sectionHeader("MOMENTS" + (momentQuery?.scope.map { " · \($0.uppercased())" } ?? ""))
                             }
+                            .padding(.horizontal, 12)
+                            .padding(.top, 4)
                         }
                     }
-                    .padding(.bottom, 8)
+                    .padding(.bottom, 10)
                 }
-                .frame(maxHeight: 420)
+                .frame(maxHeight: 460)
                 .onChange(of: highlighted) { _, index in
-                    withAnimation(.easeOut(duration: 0.1)) { proxy.scrollTo(index) }
+                    proxy.scrollTo(index, anchor: nil)
                 }
             }
         }
@@ -158,59 +187,21 @@ public struct SearchPanel: View {
             .padding(.top, 8)
             .padding(.bottom, 2)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.regularMaterial)
     }
 
-    private func momentRow(_ m: Moment, isHighlighted: Bool) -> some View {
-        var details: [String] = []
-        if let c = m.captured { details.append(MonthFormat.day(c)) }
-        if let p = m.placeName { details.append(p) }
-        if let t = m.timeSec, m.moments.count > 1 { details.append("\(m.moments.count) moments from \(Moment.clock(t))") }
-        else if !m.tags.isEmpty { details.append(m.tags.prefix(3).joined(separator: ", ")) }
-        return HStack(spacing: 12) {
-            MomentThumbnail(moment: m)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(m.fileName).font(.body.weight(.medium)).lineLimit(1)
-                Text(details.joined(separator: " · ")).font(.caption).lineLimit(1)
-                    .foregroundStyle(isHighlighted ? .white.opacity(0.85) : .secondary)
-            }
-            Spacer(minLength: 0)
-            Image(systemName: m.isVideo ? "play.circle.fill" : "photo")
-                .foregroundStyle(isHighlighted ? .white.opacity(0.85) : .secondary)
-        }
-        .foregroundStyle(isHighlighted ? .white : .primary)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4)
-        .background(isHighlighted ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .padding(.horizontal, 6)
-        .contentShape(Rectangle())
+    private struct MomentRowItem {
+        let index: Int
+        let offset: Int
+        let moment: Moment
     }
 
-    private func row(_ result: SearchResult, isHighlighted: Bool) -> some View {
-        let info = describe(result)
-        return HStack(spacing: 12) {
-            Image(systemName: info.icon)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(isHighlighted ? .white : info.tint)
-                .frame(width: 28, height: 28)
-                .background((isHighlighted ? Color.white.opacity(0.2) : info.tint.opacity(0.15)),
-                            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            VStack(alignment: .leading, spacing: 1) {
-                Text(info.title).font(.body.weight(.medium)).lineLimit(1)
-                Text(info.subtitle).font(.caption).lineLimit(1)
-                    .foregroundStyle(isHighlighted ? .white.opacity(0.85) : .secondary)
-            }
-            Spacer(minLength: 0)
-            if isHighlighted {
-                Image(systemName: "return").font(.caption).foregroundStyle(.white.opacity(0.8))
-            }
+    private var momentRows: [[MomentRowItem]] {
+        let items = moments.enumerated().map {
+            MomentRowItem(index: results.count + $0.offset, offset: $0.offset, moment: $0.element)
         }
-        .foregroundStyle(isHighlighted ? .white : .primary)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(isHighlighted ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .padding(.horizontal, 6)
-        .contentShape(Rectangle())
+        return stride(from: 0, to: items.count, by: Self.gridColumns).map {
+            Array(items[$0..<min($0 + Self.gridColumns, items.count)])
+        }
     }
 
     // MARK: Data
@@ -251,28 +242,91 @@ public struct SearchPanel: View {
     private func startKeyMonitor() {
         stopKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty else { return event }
-            switch event.keyCode {
-            case 125: move(1); return nil                        // ↓
-            case 126: move(-1); return nil                       // ↑
-            case 53: model.showSearch = false; return nil        // Esc
-            default: return event
+            // Ignore search shortcuts while the preview player sheet is open so Esc/←/→ control the player.
+            guard model.showSearch, model.momentPlayback == nil else { return event }
+            guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty else {
+                keyboardNavigating = false
+                return event
             }
+            switch event.keyCode {
+            case 125: moveVertical(1); return nil                     // ↓
+            case 126: moveVertical(-1); return nil                    // ↑
+            case 123: return moveHorizontal(-1) ? nil : event         // ←
+            case 124: return moveHorizontal(1) ? nil : event          // →
+            case 36 where !focused, 76 where !focused: openHighlighted(); return nil // Return / Enter
+            case 53: model.showSearch = false; return nil             // Esc
+            default:
+                keyboardNavigating = false
+                return event
+            }
+        }
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { event in
+            if keyboardNavigating { keyboardNavigating = false }
+            return event
         }
     }
 
     private func stopKeyMonitor() {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
         keyMonitor = nil
+        mouseMonitor = nil
     }
 
-    private func move(_ delta: Int) {
-        let count = results.count + moments.count
-        guard count > 0 else { return }
-        highlighted = (highlighted + delta + count) % count
+    private func moveVertical(_ delta: Int) {
+        let listCount = results.count
+        let momentCount = moments.count
+        let total = listCount + momentCount
+        guard total > 0 else { return }
+        keyboardNavigating = true
+
+        if delta > 0 {
+            if highlighted < listCount {
+                highlighted = (highlighted + 1 < total) ? highlighted + 1 : 0
+            } else {
+                let offset = highlighted - listCount
+                let next = offset + Self.gridColumns
+                if next < momentCount {
+                    highlighted = listCount + next
+                } else if (offset / Self.gridColumns) < ((momentCount - 1) / Self.gridColumns) {
+                    highlighted = listCount + momentCount - 1
+                } else {
+                    highlighted = 0
+                }
+            }
+        } else {
+            if highlighted == 0 {
+                highlighted = total - 1
+            } else if highlighted < listCount {
+                highlighted -= 1
+            } else {
+                let offset = highlighted - listCount
+                if offset >= Self.gridColumns {
+                    highlighted = listCount + offset - Self.gridColumns
+                } else if listCount > 0 {
+                    highlighted = listCount - 1
+                } else {
+                    highlighted = total - 1
+                }
+            }
+        }
+    }
+
+    private func moveHorizontal(_ delta: Int) -> Bool {
+        let listCount = results.count
+        let momentCount = moments.count
+        let total = listCount + momentCount
+        guard keyboardNavigating, momentCount > 0, highlighted >= listCount else { return false }
+        if delta < 0 {
+            highlighted = highlighted > listCount ? highlighted - 1 : (listCount > 0 ? listCount - 1 : total - 1)
+        } else {
+            highlighted = highlighted + 1 < total ? highlighted + 1 : 0
+        }
+        return true
     }
 
     private func openHighlighted() {
+        guard model.momentPlayback == nil else { return }
         if highlighted >= results.count {
             model.play(moments, at: highlighted - results.count)
             return
@@ -281,22 +335,20 @@ public struct SearchPanel: View {
         model.open(item.result)
     }
 
-    private struct RowInfo { var icon: String; var tint: Color; var title: String; var subtitle: String }
-
-    private func describe(_ result: SearchResult) -> RowInfo {
+    private func describe(_ result: SearchResult) -> SearchRowInfo {
         switch result {
         case .place(let name, let country, let places):
             let media = places.reduce(0) { $0 + $1.mediaCount }
             let months = places.prefix(3).map { MonthFormat.short($0.month) }.joined(separator: ", ")
                 + (places.count > 3 ? " +\(places.count - 3)" : "")
-            return RowInfo(icon: "mappin.circle.fill", tint: .red,
-                           title: [name, country].compactMap { $0 }.joined(separator: ", "),
-                           subtitle: "\(months) · \(media.formatted()) photos/videos")
+            return SearchRowInfo(icon: "mappin.circle.fill", tint: .red,
+                                 title: [name, country].compactMap { $0 }.joined(separator: ", "),
+                                 subtitle: "\(months) · \(media.formatted()) photos/videos")
         case .trip(let trip):
-            return RowInfo(icon: "suitcase.rolling.fill", tint: TripStyle.color(trip),
-                           title: trip.name ?? trip.dateRangeTitle,
-                           subtitle: (trip.name != nil ? "\(trip.dateRangeTitle) · " : "")
-                               + "\(trip.placeIDs.count) places · \(Int(trip.distanceKm).formatted()) km")
+            return SearchRowInfo(icon: "suitcase.rolling.fill", tint: TripStyle.color(trip),
+                                 title: trip.name ?? trip.dateRangeTitle,
+                                 subtitle: (trip.name != nil ? "\(trip.dateRangeTitle) · " : "")
+                                     + "\(trip.placeIDs.count) places · \(Int(trip.distanceKm).formatted()) km")
         case .month(let year, let month, let placeCount, let media):
             let title: String
             switch (year, month) {
@@ -305,18 +357,110 @@ public struct SearchPanel: View {
             case let (nil, m?): title = "\(MonthFormat.longNames[m - 1]) (every year)"
             default: title = ""
             }
-            return RowInfo(icon: "calendar", tint: .orange, title: "Show \(title)",
-                           subtitle: "\(placeCount) places · \(media.formatted()) photos/videos · sets the filter")
+            return SearchRowInfo(icon: "calendar", tint: .orange, title: "Show \(title)",
+                                 subtitle: "\(placeCount) places · \(media.formatted()) photos/videos · sets the filter")
         case .day(let day, let places):
             let names = places.compactMap(\.name)
             let title = day.dayKey.replacingOccurrences(of: "-", with: " ")
-            return RowInfo(icon: "calendar.day.timeline.left", tint: .orange,
-                           title: "Where you were on \(MonthFormat.day(day))",
-                           subtitle: places.isEmpty ? "No photos that day (\(title))"
-                               : names.isEmpty ? "\(places.count) places" : names.prefix(4).joined(separator: ", "))
+            return SearchRowInfo(icon: "calendar.day.timeline.left", tint: .orange,
+                                 title: "Where you were on \(MonthFormat.day(day))",
+                                 subtitle: places.isEmpty ? "No photos that day (\(title))"
+                                     : names.isEmpty ? "\(places.count) places" : names.prefix(4).joined(separator: ", "))
         case .folder(let path, let ids, let media):
-            return RowInfo(icon: "folder.fill", tint: .blue, title: (path as NSString).lastPathComponent,
-                           subtitle: "\((path as NSString).deletingLastPathComponent) · \(ids.count) places · \(media.formatted()) items")
+            return SearchRowInfo(icon: "folder.fill", tint: .blue, title: (path as NSString).lastPathComponent,
+                                 subtitle: "\((path as NSString).deletingLastPathComponent) · \(ids.count) places · \(media.formatted()) items")
         }
+    }
+}
+
+private struct SearchRowInfo {
+    let icon: String
+    let tint: Color
+    let title: String
+    let subtitle: String
+}
+
+private struct SearchResultRow: View {
+    let info: SearchRowInfo
+    let isHighlighted: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: info.icon)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(isHighlighted ? .white : info.tint)
+                .frame(width: 28, height: 28)
+                .background((isHighlighted ? Color.white.opacity(0.2) : info.tint.opacity(0.15)),
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(info.title).font(.body.weight(.medium)).lineLimit(1)
+                Text(info.subtitle).font(.caption).lineLimit(1)
+                    .foregroundStyle(isHighlighted ? .white.opacity(0.85) : .secondary)
+            }
+            Spacer(minLength: 0)
+            if isHighlighted {
+                Image(systemName: "return").font(.caption).foregroundStyle(.white.opacity(0.8))
+            }
+        }
+        .foregroundStyle(isHighlighted ? .white : .primary)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(isHighlighted ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.horizontal, 6)
+        .contentShape(Rectangle())
+    }
+}
+
+private struct MomentGridCard: View {
+    let moment: Moment
+    let isHighlighted: Bool
+
+    private var subtitle: String {
+        var details: [String] = []
+        if let c = moment.captured { details.append(MonthFormat.day(c)) }
+        if let p = moment.placeName { details.append(p) }
+        if moment.timeSec != nil, moment.moments.count > 1 { details.append("\(moment.moments.count) moments") }
+        else if !moment.tags.isEmpty { details.append(moment.tags.prefix(2).joined(separator: ", ")) }
+        return details.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            MomentThumbnail(moment: moment, width: 130, height: 88)
+                .overlay(alignment: .bottomLeading) {
+                    if moment.isVideo {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 18, height: 18)
+                            .background(.black.opacity(0.6), in: Circle())
+                            .padding(4)
+                    }
+                }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(moment.fileName)
+                    .font(.caption.weight(.medium))
+                    .lineLimit(1)
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption2)
+                        .lineLimit(1)
+                        .foregroundStyle(isHighlighted ? .white.opacity(0.85) : .secondary)
+                }
+            }
+            .padding(.horizontal, 2)
+        }
+        .padding(4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .foregroundStyle(isHighlighted ? .white : .primary)
+        .background(isHighlighted ? Color.accentColor : Color.primary.opacity(0.04),
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(isHighlighted ? Color.accentColor : Color.primary.opacity(0.08),
+                              lineWidth: isHighlighted ? 2 : 1)
+        )
+        .contentShape(Rectangle())
+        .help(subtitle.isEmpty ? moment.fileName : "\(moment.fileName)\n\(subtitle)")
     }
 }
