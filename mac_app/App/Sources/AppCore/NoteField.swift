@@ -53,6 +53,7 @@ public struct NoteField: View {
         .onAppear { draft = text ?? "" }
         .onChange(of: text) { _, new in if !focused && !dictation.isRecording { draft = new ?? "" } }
         .onChange(of: draft) { _, _ in
+            guard !dictation.isRecording else { return }
             saveTask?.cancel()
             saveTask = Task {
                 try? await Task.sleep(for: .milliseconds(800))
@@ -96,6 +97,7 @@ public struct NoteField: View {
         if dictation.isPreparing { dictation.cancel(); return }
         if dictation.isRecording {
             dictation.stop()
+            save()
             return
         }
         dictationBase = draft.trimmingCharacters(in: .whitespacesAndNewlines)

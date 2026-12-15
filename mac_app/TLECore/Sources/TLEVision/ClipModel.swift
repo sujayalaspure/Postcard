@@ -103,7 +103,8 @@ public final class ClipModel: @unchecked Sendable {
     public func embed(text query: String) throws -> [Float] {
         let ids = tokenizer.tokenize(query)
         let array = try MLMultiArray(shape: [1, NSNumber(value: CLIPTokenizer.contextLength)], dataType: .int32)
-        for (i, id) in ids.enumerated() { array[i] = NSNumber(value: id) }
+        let ptr = array.dataPointer.assumingMemoryBound(to: Int32.self)
+        for (i, id) in ids.enumerated() { ptr[i] = id }
         let input = try MLDictionaryFeatureProvider(dictionary: ["text": array])
         return try Self.vector(from: try text.prediction(from: input))
     }
@@ -124,8 +125,11 @@ public final class ClipModel: @unchecked Sendable {
         var v = [Float](repeating: 0, count: array.count)
         switch array.dataType {
         case .float32:
-            let p = array.dataPointer.bindMemory(to: Float.self, capacity: array.count)
+            let p = array.dataPointer.assumingMemoryBound(to: Float.self)
             for i in 0..<array.count { v[i] = p[i] }
+        case .float16:
+            let p = array.dataPointer.assumingMemoryBound(to: Float16.self)
+            for i in 0..<array.count { v[i] = Float(p[i]) }
         default:
             for i in 0..<array.count { v[i] = array[i].floatValue }
         }

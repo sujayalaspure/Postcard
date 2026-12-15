@@ -46,11 +46,11 @@ public final class PlaceNamer: Sendable {
 
         // Names already known for a cluster (any month), so those places need no request.
         var known: [String: (geo: Geocoded, coord: Coordinate)] = [:]
-        if let all = try? store.makeQueries().allPlaces() {
-            for p in all {
-                if let name = p.name, !name.isEmpty, known[p.clusterID] == nil || p.nameIsManual {
-                    known[p.clusterID] = (Geocoded(name: name, country: p.country),
-                                          Coordinate(latitude: p.latitude, longitude: p.longitude))
+        if let knownRows = try? store.knownPlaceNames() {
+            for p in knownRows {
+                if known[p.clusterID] == nil || p.nameIsManual {
+                    known[p.clusterID] = (Geocoded(name: p.name, country: p.country),
+                                          Coordinate(latitude: p.lat, longitude: p.lon))
                 }
             }
         }

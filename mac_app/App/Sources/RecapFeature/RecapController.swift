@@ -13,9 +13,10 @@ struct MapKey: Hashable {
     var routes: Bool
 }
 
-private struct BaseKey: Equatable {
+private struct BaseKey: Hashable {
     var version: Int
-    var size: CGSize
+    var width: Double
+    var height: Double
     var dark: Bool
 }
 
@@ -47,7 +48,7 @@ final class RecapController {
     var export: ExportState = .idle
 
     private var mapRenderedKey: MapKey?
-    private var baseCache: (key: BaseKey, base: MapBase)?
+    @ObservationIgnored private var baseCache: [BaseKey: MapBase] = [:]
     private var mapToken = UUID()
     @ObservationIgnored private var sharePicker: NSSharingServicePicker?
 
@@ -83,7 +84,8 @@ final class RecapController {
         photos = []
         let prefix = "\(year)-"
         let allPlaces = model.places
-        let summary = model.yearSummary(year: year)
+        let summary = await model.loadYearSummary(year: year)
+        guard !Task.isCancelled else { return }
         // The year's trips with saved names applied, independent of the sidebar filter.
         let trips = model.trips(forYear: year)
         var names: [String: String] = [:]
@@ -106,13 +108,17 @@ final class RecapController {
         defer { isLoadingPhotos = false }
         let paths = await RecapPhotoPicker.pick(model: model, data: data)
         guard !Task.isCancelled else { return }
-        photos = Array(repeating: nil, count: paths.count)
+        var loaded: [CGImage?] = Array(repeating: nil, count: paths.count)
         await withTaskGroup(of: (Int, CGImage?).self) { group in
             for (i, path) in paths.enumerated() {
                 group.addTask { (i, await RecapThumbnails.image(path: path)) }
             }
-            for await (i, image) in group where !Task.isCancelled && i < photos.count { photos[i] = image }
+            for await (i, image) in group where !Task.isCancelled && i < loaded.count {
+                loaded[i] = image
+            }
         }
+        guard !Task.isCancelled else { return }
+        photos = loaded
     }
 
     // MARK: Map
@@ -126,15 +132,16 @@ final class RecapController {
         defer { if mapToken == token { isRenderingMap = false } }
 
         let size = aspect.mapSize
-        let baseKey = BaseKey(version: dataVersion, size: size, dark: theme.isDark)
+        let baseKey = BaseKey(version: dataVersion, width: size.width, height: size.height, dark: theme.isDark)
         let base: MapBase
-        if let cached = baseCache, cached.key == baseKey {
-            base = cached.base
+        if let cached = baseCache[baseKey] {
+            base = cached
         } else {
             let coords = data.places.map { Coordinate(latitude: $0.latitude, longitude: $0.longitude) }
             base = await RecapMap.makeBase(coordinates: coords, size: size, dark: theme.isDark)
             guard !Task.isCancelled else { return }
-            baseCache = (baseKey, base)
+            if baseCache.count >= 6 { baseCache.removeAll(keepingCapacity: true) }
+            baseCache[baseKey] = base
         }
         let style = MapDrawStyle(theme: theme)
         let places = data.places

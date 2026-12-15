@@ -16,11 +16,20 @@ struct PlaceHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let cover = model.annotation(for: place.id)?.coverPath {
+            if let ann = model.annotation(for: place.id), let cover = ann.coverPath {
                 CoverImage(path: cover, pixels: 768)
                     .frame(height: 150)
                     .frame(maxWidth: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(alignment: .topLeading) {
+                        if ann.coverSource == .auto {
+                            Text("Auto")
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 7).padding(.vertical, 3)
+                                .background(.ultraThinMaterial, in: Capsule())
+                                .padding(6)
+                        }
+                    }
                     .overlay(alignment: .topTrailing) {
                         Button {
                             model.setPlaceCover(place, path: nil)

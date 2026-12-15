@@ -15,13 +15,27 @@ public enum PerfLog: Sendable {
 
     private struct WatchdogState: Sendable {
         var started = false
+        var timerSuspended = false
         var pingSentAt: ContinuousClock.Instant?
         var lastReportedTierMs = 0
         var breadcrumbs: [String] = []
         var timer: DispatchSourceTimer?
     }
 
+    private struct WriterState {
+        var dirCreated = false
+        var handle: FileHandle?
+    }
+
     private static let state = OSAllocatedUnfairLock(initialState: WatchdogState())
+    private static let writer = OSAllocatedUnfairLock(initialState: WriterState())
+    private static let timestampLock = OSAllocatedUnfairLock(initialState: ())
+    nonisolated(unsafe) private static let isoFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        f.timeZone = .current
+        return f
+    }()
 
     public static let logFileURL: URL = {
         let base = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first
@@ -46,7 +60,30 @@ public enum PerfLog: Sendable {
         }
         if shouldStart {
             rotateIfNeeded()
+            NotificationCenter.default.addObserver(
+                forName: Notification.Name("NSApplicationDidResignActiveNotification"),
+                object: nil, queue: nil
+            ) { _ in setWatchdogPaused(true) }
+            NotificationCenter.default.addObserver(
+                forName: Notification.Name("NSApplicationDidBecomeActiveNotification"),
+                object: nil, queue: nil
+            ) { _ in setWatchdogPaused(false) }
             event("APP", "watchdog started log=\(logFileURL.path)")
+        }
+    }
+
+    private static func setWatchdogPaused(_ paused: Bool) {
+        state.withLock { s in
+            guard s.started, let timer = s.timer else { return }
+            if paused && !s.timerSuspended {
+                s.timerSuspended = true
+                s.pingSentAt = nil
+                s.lastReportedTierMs = 0
+                timer.suspend()
+            } else if !paused && s.timerSuspended {
+                s.timerSuspended = false
+                timer.resume()
+            }
         }
     }
 
@@ -180,41 +217,51 @@ public enum PerfLog: Sendable {
         let thread = Thread.isMainThread ? "main" : "bg"
         let line = "\(fullTimestamp()) [\(level)] [\(thread)] \(message)\n"
         writeQueue.async {
-            let fm = FileManager.default
-            let dir = logFileURL.deletingLastPathComponent()
-            if !fm.fileExists(atPath: dir.path) {
-                try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            }
             guard let data = line.data(using: .utf8) else { return }
-            if let handle = try? FileHandle(forWritingTo: logFileURL) {
-                defer { try? handle.close() }
-                _ = try? handle.seekToEnd()
-                try? handle.write(contentsOf: data)
-            } else {
-                try? data.write(to: logFileURL, options: .atomic)
+            writer.withLock { w in
+                let fm = FileManager.default
+                if !w.dirCreated {
+                    let dir = logFileURL.deletingLastPathComponent()
+                    if !fm.fileExists(atPath: dir.path) {
+                        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                    }
+                    w.dirCreated = true
+                }
+                if w.handle == nil {
+                    if !fm.fileExists(atPath: logFileURL.path) {
+                        fm.createFile(atPath: logFileURL.path, contents: nil)
+                    }
+                    w.handle = try? FileHandle(forWritingTo: logFileURL)
+                    _ = try? w.handle?.seekToEnd()
+                }
+                if let handle = w.handle {
+                    try? handle.write(contentsOf: data)
+                }
             }
         }
     }
 
     private static func rotateIfNeeded() {
         writeQueue.async {
-            let fm = FileManager.default
-            guard let attrs = try? fm.attributesOfItem(atPath: logFileURL.path),
-                  let size = attrs[.size] as? UInt64,
-                  size >= maxLogBytes else { return }
-            let prev = logFileURL.deletingLastPathComponent().appendingPathComponent("perf.prev.log")
-            try? fm.removeItem(at: prev)
-            try? fm.moveItem(at: logFileURL, to: prev)
+            writer.withLock { w in
+                let fm = FileManager.default
+                guard let attrs = try? fm.attributesOfItem(atPath: logFileURL.path),
+                      let size = attrs[.size] as? UInt64,
+                      size >= maxLogBytes else { return }
+                try? w.handle?.close()
+                w.handle = nil
+                let prev = logFileURL.deletingLastPathComponent().appendingPathComponent("perf.prev.log")
+                try? fm.removeItem(at: prev)
+                try? fm.moveItem(at: logFileURL, to: prev)
+            }
         }
     }
 
     private static func fullTimestamp() -> String {
         let now = Date()
         let ms = Int((now.timeIntervalSince1970.truncatingRemainder(dividingBy: 1)) * 1000)
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime]
-        f.timeZone = .current
-        return "\(f.string(from: now)).\(String(format: "%03d", abs(ms)))"
+        let formatted = timestampLock.withLock { _ in isoFormatter.string(from: now) }
+        return "\(formatted).\(String(format: "%03d", abs(ms)))"
     }
 
     private static func shortTime() -> String {

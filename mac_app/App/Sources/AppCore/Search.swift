@@ -40,8 +40,17 @@ public enum SearchResult: Identifiable, Sendable, Hashable {
 public struct FolderIndexEntry: Sendable, Hashable {
     public var path: String
     public var name: String
+    public var lowercasedName: String
     public var placeIDs: Set<Int64>
     public var mediaCount: Int
+
+    public init(path: String, name: String, placeIDs: Set<Int64>, mediaCount: Int) {
+        self.path = path
+        self.name = name
+        self.lowercasedName = name.lowercased()
+        self.placeIDs = placeIDs
+        self.mediaCount = mediaCount
+    }
 }
 
 public enum SearchEngine {
@@ -101,8 +110,8 @@ public enum SearchEngine {
 
         // Folders by name
         let folderHits = folders
-            .filter { $0.name.lowercased().contains(q) }
-            .sorted { ($0.name.lowercased().hasPrefix(q) ? 0 : 1, -$0.mediaCount) < ($1.name.lowercased().hasPrefix(q) ? 0 : 1, -$1.mediaCount) }
+            .filter { $0.lowercasedName.contains(q) }
+            .sorted { ($0.lowercasedName.hasPrefix(q) ? 0 : 1, -$0.mediaCount) < ($1.lowercasedName.hasPrefix(q) ? 0 : 1, -$1.mediaCount) }
             .prefix(maxPerKind)
             .map { SearchResult.folder(path: $0.path, placeIDs: $0.placeIDs, mediaCount: $0.mediaCount) }
         results.append(contentsOf: folderHits)
@@ -162,15 +171,24 @@ public enum DateQuery: Equatable, Sendable {
         return .month(year: year, month: month)
     }
 
-    static func monthNumber(_ token: String) -> Int? {
-        guard token.count >= 3 else { return nil }
-        let calendars: [Locale] = [.autoupdatingCurrent, Locale(identifier: "en_US_POSIX")]
-        for locale in calendars {
+    private static let monthTables: [(long: [String], short: [String])] = {
+        let locales: [Locale] = [.autoupdatingCurrent, Locale(identifier: "en_US_POSIX")]
+        return locales.map { locale in
             var calendar = Calendar(identifier: .gregorian)
             calendar.locale = locale
-            for (i, name) in calendar.monthSymbols.enumerated() where name.lowercased().hasPrefix(token) { return i + 1 }
-            for (i, name) in calendar.shortMonthSymbols.enumerated() {
-                let short = name.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            let long = calendar.monthSymbols.map { $0.lowercased() }
+            let short = calendar.shortMonthSymbols.map {
+                $0.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            }
+            return (long, short)
+        }
+    }()
+
+    static func monthNumber(_ token: String) -> Int? {
+        guard token.count >= 3 else { return nil }
+        for table in monthTables {
+            for (i, name) in table.long.enumerated() where name.hasPrefix(token) { return i + 1 }
+            for (i, short) in table.short.enumerated() {
                 // "sept" matches "sep", but place names like "junagadh" don't match "jun".
                 if token.hasPrefix(short), token.count <= short.count + 1 { return i + 1 }
             }

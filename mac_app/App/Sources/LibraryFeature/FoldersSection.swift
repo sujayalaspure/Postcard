@@ -25,7 +25,7 @@ public struct FoldersSection: View {
             } else {
                 ForEach(model.folders, id: \.path) { folder in
                     FolderRow(folder: folder, index: model.settings.visualSearchEnabled ? model.folderIndexCounts[folder.path] : nil,
-                              isIndexing: model.visualIndexState != nil)
+                              isIndexing: model.isVisualIndexing)
                         .contextMenu { menu(for: folder) }
                 }
             }
@@ -167,9 +167,7 @@ private struct FolderRow: View {
 enum LibraryDates {
     static func parse(_ s: String?) -> Date? {
         guard let s else { return nil }
-        let f = ISO8601DateFormatter()
-        if let d = f.date(from: s) { return d }
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f.date(from: s)
+        if let d = try? Date.ISO8601FormatStyle().parse(s) { return d }
+        return try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(s)
     }
 }

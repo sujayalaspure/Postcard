@@ -86,21 +86,27 @@ public final class LibraryService: Sendable {
     /// Scans `folders` (all library folders when nil). Only new or changed files are read.
     /// Folders that are offline are skipped, so their cached media and places are kept.
     public func startScan(folders: [String]? = nil, settings: ScanSettings) throws -> ScanHandle {
-        let requested = try (folders ?? store.folders().map(\.path)).map { PathNormalizer.normalize($0) }
-        for root in requested { try store.addFolder(path: root) }
+        let existingFolders = try store.folders()
+        let existingSet = Set(existingFolders.map(\.path))
+        let requested = (folders ?? existingFolders.map(\.path)).map { PathNormalizer.normalize($0) }
+        for root in requested where !existingSet.contains(root) {
+            try store.addFolder(path: root)
+        }
         let roots = requested.filter { FileManager.default.fileExists(atPath: $0) }
+        let rootsByLengthDesc = roots.sorted { $0.count > $1.count }
 
         var options = ExtractionOptions()
         options.concurrency = settings.concurrency
         options.clusterRadiusKm = settings.clusterRadiusKm
         options.inferenceWindowMinutes = settings.inferenceWindowMinutes
+        options.clusterAndInfer = false
 
         let store = self.store
         let cache = ExtractionCache { paths in try store.records(paths: paths).map(Self.strippingInferred) }
         let sink: RecordBatchSink = { batch in
             var byRoot: [String: [MediaRecord]] = [:]
             for record in batch {
-                let root = roots.filter { record.file.path.hasPrefix($0 + "/") }.max(by: { $0.count < $1.count })
+                let root = rootsByLengthDesc.first { record.file.path.hasPrefix($0 + "/") }
                     ?? record.file.folderPath
                 byRoot[root, default: []].append(record)
             }
@@ -114,16 +120,19 @@ public final class LibraryService: Sendable {
             let present = Set(result.records.map(\.file.path))
             var removed = 0
             for root in roots { removed += try store.removeMedia(missingFrom: present, underFolder: root) }
-            let (placeCount, carried) = try self.rebuildPlaces(settings: settings)
+            let rebuilt = try self.rebuildPlacesWithStats(settings: settings)
             for root in roots {
                 try store.updateFolder(path: root, bookmark: nil, volumeUUID: nil, volumeName: nil, lastScanAt: Date())
             }
             var noLocation: [String: Int] = [:]
-            for r in result.records where r.metadata.coordinate == nil && result.inferred[r.file.path] == nil {
+            for r in result.records where r.metadata.coordinate == nil && rebuilt.inferred[r.file.path] == nil {
                 noLocation[r.file.fileExtension, default: 0] += 1
             }
-            return ScanSummary(counts: result.counts, removedMissing: removed, placeCount: placeCount,
-                               namesCarried: carried, noLocationByExtension: noLocation, duration: result.duration)
+            var counts = result.counts
+            counts.inferred = rebuilt.inferred.count
+            counts.noLocation = max(0, counts.total - counts.located - counts.inferred)
+            return ScanSummary(counts: counts, removedMissing: removed, placeCount: rebuilt.placeCount,
+                               namesCarried: rebuilt.carried, noLocationByExtension: noLocation, duration: result.duration)
         }
         return ScanHandle(progress: run.progress, task: task, run: run)
     }
@@ -132,12 +141,17 @@ public final class LibraryService: Sendable {
     /// ones) and replaces the places table. Returns (place count, names carried over).
     @discardableResult
     public func rebuildPlaces(settings: ScanSettings) throws -> (Int, Int) {
+        let r = try rebuildPlacesWithStats(settings: settings)
+        return (r.placeCount, r.carried)
+    }
+
+    private func rebuildPlacesWithStats(settings: ScanSettings) throws -> (placeCount: Int, carried: Int, inferred: [String: Coordinate]) {
         let all = try store.allRecords(underFolders: store.folders().map(\.path)).map(Self.strippingInferred)
         let inferred = GPSInference.infer(records: all, windowMinutes: settings.inferenceWindowMinutes,
                                           radiusKm: settings.clusterRadiusKm)
         let places = PlaceBuilder.build(records: all, inferred: inferred, radiusKm: settings.clusterRadiusKm)
         let carried = try store.replacePlaces(places, inferred: inferred)
-        return (places.count, carried)
+        return (places.count, carried, inferred)
     }
 
     /// Cached rows carry inferred coordinates from the last rebuild. They are not real GPS, so

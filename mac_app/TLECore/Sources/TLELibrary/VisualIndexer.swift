@@ -72,52 +72,70 @@ public final class VisualIndexer: Sendable {
         }
 
         enum Outcome: Sendable {
-            case indexed(frames: Int, seconds: Double)
+            case indexed(frames: [IndexedFrame], seconds: Double)
             case failed(String)
             case offline
         }
         let store = self.store, analyzer = self.analyzer, model = self.modelID
+        var pendingSaves: [(candidate: VisualIndexCandidate, frames: [IndexedFrame], error: String?)] = []
+        pendingSaves.reserveCapacity(32)
+        var lastFlush = Date()
 
-        try await withThrowingTaskGroup(of: (VisualIndexCandidate, Outcome).self) { group in
-            var next = 0
-            func launch() {
-                guard next < candidates.count else { return }
-                let c = candidates[next]
-                next += 1
-                group.addTask {
-                    guard FileManager.default.fileExists(atPath: c.file.path) else { return (c, .offline) }
-                    let t0 = Date()
-                    do {
-                        let frames = try await analyzer.analyse(c.file)
-                        try store.saveVisualIndex(c, model: model, frames: frames)
-                        return (c, .indexed(frames: frames.count, seconds: Date().timeIntervalSince(t0)))
-                    } catch is CancellationError {
-                        throw CancellationError()
-                    } catch {
-                        let message = String(describing: error)
-                        try store.saveVisualIndex(c, model: model, frames: [], error: message)
-                        return (c, .failed(message))
+        func flushSaves() throws {
+            guard !pendingSaves.isEmpty else { return }
+            try store.saveVisualIndexBatch(pendingSaves, model: model)
+            pendingSaves.removeAll(keepingCapacity: true)
+            lastFlush = Date()
+        }
+
+        do {
+            try await withThrowingTaskGroup(of: (VisualIndexCandidate, Outcome).self) { group in
+                var next = 0
+                func launch() {
+                    guard next < candidates.count else { return }
+                    let c = candidates[next]
+                    next += 1
+                    group.addTask {
+                        guard FileManager.default.fileExists(atPath: c.file.path) else { return (c, .offline) }
+                        let t0 = Date()
+                        do {
+                            let frames = try await analyzer.analyse(c.file)
+                            return (c, .indexed(frames: frames, seconds: Date().timeIntervalSince(t0)))
+                        } catch is CancellationError {
+                            throw CancellationError()
+                        } catch {
+                            return (c, .failed(String(describing: error)))
+                        }
                     }
                 }
-            }
-            for _ in 0..<concurrency { launch() }
-            while let (c, outcome) = try await group.next() {
-                switch outcome {
-                case .indexed(let frames, let seconds):
-                    summary.indexed += 1
-                    summary.frames += frames
-                    if c.file.kind == .video { summary.videos += 1; summary.videoSeconds += seconds }
-                    else { summary.photos += 1; summary.photoSeconds += seconds }
-                case .failed(let message):
-                    summary.failed += 1
-                    if summary.errors.count < 20 { summary.errors[c.file.path] = message }
-                case .offline:
-                    summary.offline += 1
+                for _ in 0..<concurrency { launch() }
+                while let (c, outcome) = try await group.next() {
+                    switch outcome {
+                    case .indexed(let frames, let seconds):
+                        summary.indexed += 1
+                        summary.frames += frames.count
+                        if c.file.kind == .video { summary.videos += 1; summary.videoSeconds += seconds }
+                        else { summary.photos += 1; summary.photoSeconds += seconds }
+                        pendingSaves.append((c, frames, nil))
+                    case .failed(let message):
+                        summary.failed += 1
+                        if summary.errors.count < 20 { summary.errors[c.file.path] = message }
+                        pendingSaves.append((c, [], message))
+                    case .offline:
+                        summary.offline += 1
+                    }
+                    if pendingSaves.count >= 25 || Date().timeIntervalSince(lastFlush) >= 1.5 {
+                        try flushSaves()
+                    }
+                    emit(c.file.path)
+                    try Task.checkCancellation()
+                    launch()
                 }
-                emit(c.file.path)
-                try Task.checkCancellation()
-                launch()
             }
+            try flushSaves()
+        } catch {
+            try? flushSaves()
+            throw error
         }
         emit(nil, force: true)
         summary.duration = Date().timeIntervalSince(started)
@@ -157,14 +175,16 @@ public final class VisualSearchService: Sendable {
         let hits = index.search(q, limit: limit * 2, minScore: minScore, filter: filter)
         let info = try store.mediaInfo(ids: hits.map(\.mediaID))
         var seen = Set<String>()
-        var results: [Result] = []
+        var kept: [(media: MediaInfo, hit: FrameHit)] = []
+        kept.reserveCapacity(min(limit, hits.count))
         for hit in hits {
             guard let media = info[hit.mediaID] else { continue }
             guard seen.insert(Self.livePhotoKey(media.path)).inserted else { continue }
-            results.append(Result(media: media, hit: hit, tags: try store.frameTags(frameID: hit.frameID)))
-            if results.count == limit { break }
+            kept.append((media, hit))
+            if kept.count == limit { break }
         }
-        return results
+        let tagsByFrame = try store.frameTags(frameIDs: kept.map(\.hit.frameID))
+        return kept.map { Result(media: $0.media, hit: $0.hit, tags: tagsByFrame[$0.hit.frameID] ?? []) }
     }
 
     /// Same folder and file name without extension: a Live Photo's still and its video.

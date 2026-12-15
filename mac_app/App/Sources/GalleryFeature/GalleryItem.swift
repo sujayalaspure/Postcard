@@ -40,7 +40,7 @@ struct GalleryItem: Identifiable, Hashable, Sendable {
         var lines = [fileName]
         if let t = captureText { lines.append("Captured \(t)") }
         if let g = gpsSourceText { lines.append("GPS: \(g)") }
-        lines.append(ByteCountFormatter.string(fromByteCount: media.size, countStyle: .file))
+        lines.append(media.size.formatted(.byteCount(style: .file)))
         if offline { lines.append("Offline: drive not connected") }
         return lines.joined(separator: "\n")
     }
@@ -53,11 +53,11 @@ struct DaySection: Identifiable {
 }
 
 enum GalleryDates {
-    private static var gmtCalendar: Calendar {
+    private static let gmtCalendar: Calendar = {
         var c = Calendar(identifier: .gregorian)
         c.timeZone = .gmt
         return c
-    }
+    }()
 
     /// Parses "yyyy-MM-dd" (extra characters ignored) as a GMT date; formatting must also use GMT.
     static func date(fromDay s: String?) -> Date? {

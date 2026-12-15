@@ -24,6 +24,42 @@ enum TripStyle {
 }
 
 enum RouteGeometry {
+    private struct CacheKey: Hashable {
+        let stops: [TripStop]
+    }
+
+    private struct CachedRoute {
+        let path: [CLLocationCoordinate2D]
+        let arrows: [(id: Int, coordinate: CLLocationCoordinate2D, angle: Double)]
+        let stopLabels: [StopLabel]
+    }
+
+    @MainActor
+    private static var cache: [CacheKey: CachedRoute] = [:]
+
+    @MainActor
+    private static func cached(for trip: Trip) -> CachedRoute {
+        let key = CacheKey(stops: trip.stops)
+        if let hit = cache[key] { return hit }
+        var points: [CLLocationCoordinate2D] = []
+        var arrows: [(id: Int, coordinate: CLLocationCoordinate2D, angle: Double)] = []
+        for (i, (a, b)) in zip(trip.stops, trip.stops.dropFirst()).enumerated() {
+            let segment = arc(a.coordinate, b.coordinate)
+            points.append(contentsOf: points.isEmpty ? segment : Array(segment.dropFirst()))
+            if segment.count > 2 {
+                let mid = segment[segment.count / 2], next = segment[segment.count / 2 + 1]
+                let k = cos(mid.latitude * .pi / 180)
+                let angle = atan2(-(next.latitude - mid.latitude), (next.longitude - mid.longitude) * k)
+                arrows.append((i, mid, angle))
+            }
+        }
+        let labels = buildStopLabels(for: trip)
+        let entry = CachedRoute(path: points, arrows: arrows, stopLabels: labels)
+        if cache.count >= 256 { cache.removeAll(keepingCapacity: true) }
+        cache[key] = entry
+        return entry
+    }
+
     /// A gentle arc from `a` to `b` (quadratic Bézier bowed to one side), sampled as points.
     /// Distances use a local equirectangular projection, so arcs look even at any latitude.
     static func arc(_ a: Coordinate, _ b: Coordinate, bow: Double = 0.18, samples: Int = 16) -> [CLLocationCoordinate2D] {
@@ -50,27 +86,40 @@ enum RouteGeometry {
     }
 
     /// The whole trip as one smooth path of arcs between consecutive stops.
+    @MainActor
     static func path(for trip: Trip) -> [CLLocationCoordinate2D] {
-        var points: [CLLocationCoordinate2D] = []
-        for (a, b) in zip(trip.stops, trip.stops.dropFirst()) {
-            let segment = arc(a.coordinate, b.coordinate)
-            points.append(contentsOf: points.isEmpty ? segment : Array(segment.dropFirst()))
-        }
-        return points
+        cached(for: trip).path
     }
 
     /// Midpoint of each arc plus the on-screen direction (radians, 0 = east, clockwise), for arrows.
+    @MainActor
     static func arrows(for trip: Trip) -> [(id: Int, coordinate: CLLocationCoordinate2D, angle: Double)] {
-        var result: [(Int, CLLocationCoordinate2D, Double)] = []
-        for (i, (a, b)) in zip(trip.stops, trip.stops.dropFirst()).enumerated() {
-            let points = arc(a.coordinate, b.coordinate)
-            guard points.count > 2 else { continue }
-            let mid = points[points.count / 2], next = points[points.count / 2 + 1]
-            let k = cos(mid.latitude * .pi / 180)
-            let angle = atan2(-(next.latitude - mid.latitude), (next.longitude - mid.longitude) * k)
-            result.append((i, mid, angle))
+        cached(for: trip).arrows
+    }
+
+    @MainActor
+    static func labels(for trip: Trip) -> [StopLabel] {
+        cached(for: trip).stopLabels
+    }
+
+    private static func buildStopLabels(for trip: Trip) -> [StopLabel] {
+        var order: [Int64] = []
+        var firstStop: [Int64: TripStop] = [:]
+        var numbers: [Int64: [Int]] = [:]
+        for (i, stop) in trip.stops.enumerated() {
+            if numbers[stop.placeID] == nil {
+                order.append(stop.placeID)
+                firstStop[stop.placeID] = stop
+            }
+            numbers[stop.placeID, default: []].append(i + 1)
         }
-        return result
+        return order.compactMap { id in
+            guard let stop = firstStop[id], let nums = numbers[id] else { return nil }
+            let shown = nums.prefix(3).map(String.init).joined(separator: " · ") + (nums.count > 3 ? "…" : "")
+            return StopLabel(id: id, coordinate: CLLocationCoordinate2D(latitude: stop.coordinate.latitude,
+                                                                       longitude: stop.coordinate.longitude),
+                             text: shown, isStart: nums.first == 1)
+        }
     }
 }
 
@@ -82,20 +131,9 @@ struct StopLabel: Identifiable {
     let isStart: Bool
 }
 
+@MainActor
 func stopLabels(for trip: Trip) -> [StopLabel] {
-    var order: [Int64] = []
-    var numbers: [Int64: [Int]] = [:]
-    for (i, stop) in trip.stops.enumerated() {
-        if numbers[stop.placeID] == nil { order.append(stop.placeID) }
-        numbers[stop.placeID, default: []].append(i + 1)
-    }
-    return order.compactMap { id in
-        guard let stop = trip.stops.first(where: { $0.placeID == id }), let nums = numbers[id] else { return nil }
-        let shown = nums.prefix(3).map(String.init).joined(separator: " · ") + (nums.count > 3 ? "…" : "")
-        return StopLabel(id: id, coordinate: CLLocationCoordinate2D(latitude: stop.coordinate.latitude,
-                                                                   longitude: stop.coordinate.longitude),
-                         text: shown, isStart: nums.first == 1)
-    }
+    RouteGeometry.labels(for: trip)
 }
 
 struct StopBadge: View {

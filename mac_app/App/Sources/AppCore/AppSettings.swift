@@ -23,6 +23,8 @@ public struct AppSettings: Codable, Sendable, Hashable {
     /// Index photos and videos on this Mac (MobileCLIP + Vision) for searches like
     /// "me standing on a road". Nothing leaves the Mac.
     public var visualSearchEnabled = true
+    /// Automatically choose a representative cover photo for places without a manual cover.
+    public var autoPlaceCovers = true
 
     public static let selectionZoomRange: ClosedRange<Double> = 1...1000
 
@@ -31,7 +33,7 @@ public struct AppSettings: Codable, Sendable, Hashable {
     public static let settingsKey = "app_settings"
 
     private enum CodingKeys: String, CodingKey {
-        case scan, geocodingEnabled, markerStyle, showRoute, zoomOnSelect, selectionZoomKm, visualSearchEnabled
+        case scan, geocodingEnabled, markerStyle, showRoute, zoomOnSelect, selectionZoomKm, visualSearchEnabled, autoPlaceCovers
     }
 
     /// Tolerant decoding: settings saved by older versions (missing keys) keep their values and
@@ -46,6 +48,7 @@ public struct AppSettings: Codable, Sendable, Hashable {
         zoomOnSelect = (try? c.decodeIfPresent(Bool.self, forKey: .zoomOnSelect)) ?? d.zoomOnSelect
         selectionZoomKm = (try? c.decodeIfPresent(Double.self, forKey: .selectionZoomKm)) ?? d.selectionZoomKm
         visualSearchEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .visualSearchEnabled)) ?? d.visualSearchEnabled
+        autoPlaceCovers = (try? c.decodeIfPresent(Bool.self, forKey: .autoPlaceCovers)) ?? d.autoPlaceCovers
     }
 }
 
@@ -63,9 +66,19 @@ public struct PlaceFilter: Codable, Sendable, Hashable {
 
     /// `month` is a place month key, "YYYY-MM".
     public func matches(month: String) -> Bool {
-        let parts = month.split(separator: "-").compactMap { Int($0) }
-        guard parts.count == 2 else { return years.isEmpty && months.isEmpty }
-        return (years.isEmpty || years.contains(parts[0])) && (months.isEmpty || months.contains(parts[1]))
+        if years.isEmpty && months.isEmpty { return true }
+        let bytes = Array(month.utf8)
+        guard bytes.count == 7, bytes[4] == 45 else { return false }
+        var y = 0
+        for i in 0..<4 {
+            let b = bytes[i]
+            guard b >= 48 && b <= 57 else { return false }
+            y = y * 10 + Int(b - 48)
+        }
+        let m1 = bytes[5], m2 = bytes[6]
+        guard m1 >= 48 && m1 <= 57 && m2 >= 48 && m2 <= 57 else { return false }
+        let m = Int(m1 - 48) * 10 + Int(m2 - 48)
+        return (years.isEmpty || years.contains(y)) && (months.isEmpty || months.contains(m))
     }
 
     public var isActive: Bool { !years.isEmpty || !months.isEmpty }

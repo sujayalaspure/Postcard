@@ -48,9 +48,21 @@ public struct FrameSampler: Sendable {
     }
 
     public func frames(for file: MediaFile) async throws -> [SampledFrame] {
+        var out: [SampledFrame] = []
+        try await streamFrames(for: file) { frame in
+            out.append(frame)
+        }
+        return out
+    }
+
+    /// Streams sampled frames one by one so callers (like `MediaAnalyzer`) can embed and drop
+    /// duplicates without retaining up to 300 decoded `CGImage`s in RAM.
+    public func streamFrames(for file: MediaFile, onFrame: (SampledFrame) throws -> Void) async throws {
         switch file.kind {
-        case .photo: [try photoFrame(file.url)]
-        case .video: try await videoFrames(file.url)
+        case .photo:
+            try onFrame(try photoFrame(file.url))
+        case .video:
+            try await streamVideoFrames(file.url, onFrame: onFrame)
         }
     }
 
@@ -68,6 +80,12 @@ public struct FrameSampler: Sendable {
     }
 
     func videoFrames(_ url: URL) async throws -> [SampledFrame] {
+        var frames: [SampledFrame] = []
+        try await streamVideoFrames(url) { frames.append($0) }
+        return frames
+    }
+
+    func streamVideoFrames(_ url: URL, onFrame: (SampledFrame) throws -> Void) async throws {
         let asset = AVURLAsset(url: url)
         guard try await !asset.loadTracks(withMediaType: .video).isEmpty else { throw FrameSamplerError.noVideoTrack }
         let duration = try await asset.load(.duration).seconds
@@ -80,18 +98,18 @@ public struct FrameSampler: Sendable {
         generator.requestedTimeToleranceBefore = tolerance
         generator.requestedTimeToleranceAfter = tolerance
 
-        var frames: [SampledFrame] = []
-        frames.reserveCapacity(times.count)
+        var emitted = 0
         let requested = times.map { CMTime(seconds: $0, preferredTimescale: 600) }
         for await result in generator.images(for: requested) {
             try Task.checkCancellation()
             if let image = try? result.image {
                 let actual = (try? result.actualTime.seconds) ?? result.requestedTime.seconds
-                frames.append(SampledFrame(timeSec: actual.isFinite ? actual : result.requestedTime.seconds, image: image))
+                let t = actual.isFinite ? actual : result.requestedTime.seconds
+                try onFrame(SampledFrame(timeSec: t, image: image))
+                emitted += 1
             }
         }
-        guard !frames.isEmpty else { throw FrameSamplerError.noFrames }
-        return frames
+        guard emitted > 0 else { throw FrameSamplerError.noFrames }
     }
 
     /// Evenly spaced times, starting half an interval in (skips black first frames), at least one

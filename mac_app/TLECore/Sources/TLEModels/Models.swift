@@ -78,54 +78,156 @@ public struct LocalDateTime: Codable, Sendable, Hashable, Comparable, CustomStri
         self.second = second
     }
 
+    private static let utcTimeZone = TimeZone(secondsFromGMT: 0)!
+
     private static let utcCalendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "UTC")!
+        calendar.timeZone = utcTimeZone
         return calendar
     }()
 
+    @inline(__always)
+    private static func daysInMonth(_ month: Int, year: Int) -> Int {
+        switch month {
+        case 1, 3, 5, 7, 8, 10, 12: return 31
+        case 4, 6, 9, 11: return 30
+        case 2: return (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) ? 29 : 28
+        default: return 0
+        }
+    }
+
     /// Validating initializer: returns nil for impossible dates (e.g. 2025-02-30, 0000-00-00).
     public init?(validating year: Int, _ month: Int, _ day: Int, _ hour: Int = 0, _ minute: Int = 0, _ second: Int = 0) {
-        let components = DateComponents(year: year, month: month, day: day, hour: hour, minute: minute, second: second)
-        guard (1...12).contains(month), (1...31).contains(day), (0...23).contains(hour),
-              (0...59).contains(minute), (0...60).contains(second),
-              let date = Self.utcCalendar.date(from: components) else { return nil }
-        let back = Self.utcCalendar.dateComponents([.year, .month, .day], from: date)
-        guard back.year == year, back.month == month, back.day == day else { return nil }
+        guard year >= 1, (1...12).contains(month), (0...23).contains(hour),
+              (0...59).contains(minute), (0...60).contains(second) else { return nil }
+        let maxDay = Self.daysInMonth(month, year: year)
+        guard day >= 1 && day <= maxDay else { return nil }
         self.init(year: year, month: month, day: day, hour: hour, minute: minute, second: min(second, 59))
     }
 
     /// Parses "YYYY-MM-DDTHH:MM:SS" (the format produced by `isoString`).
     public init?(isoString: String) {
+        let bytes = Array(isoString.utf8)
+        if bytes.count == 19,
+           bytes[4] == 45, bytes[7] == 45, bytes[10] == 84, bytes[13] == 58, bytes[16] == 58,
+           let y = Self.parseDigits(bytes, 0, 4),
+           let mo = Self.parseDigits(bytes, 5, 2),
+           let d = Self.parseDigits(bytes, 8, 2),
+           let h = Self.parseDigits(bytes, 11, 2),
+           let mi = Self.parseDigits(bytes, 14, 2),
+           let s = Self.parseDigits(bytes, 17, 2) {
+            self.init(validating: y, mo, d, h, mi, s)
+            return
+        }
         let parts = isoString.split(whereSeparator: { "-T:".contains($0) }).compactMap { Int($0) }
         guard parts.count == 6 else { return nil }
         self.init(validating: parts[0], parts[1], parts[2], parts[3], parts[4], parts[5])
     }
 
+    @inline(__always)
+    private static func parseDigits(_ bytes: [UInt8], _ start: Int, _ count: Int) -> Int? {
+        var v = 0
+        for i in start..<(start + count) {
+            let b = bytes[i]
+            guard b >= 48 && b <= 57 else { return nil }
+            v = v * 10 + Int(b - 48)
+        }
+        return v
+    }
+
     /// Interprets a `Date` in the given timezone (default: this Mac's current timezone).
     public init(date: Date, timeZone: TimeZone = .current) {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = timeZone
+        let calendar: Calendar
+        if timeZone == Self.utcTimeZone {
+            calendar = Self.utcCalendar
+        } else {
+            var c = Calendar(identifier: .gregorian)
+            c.timeZone = timeZone
+            calendar = c
+        }
         let c = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
         self.init(year: c.year!, month: c.month!, day: c.day!, hour: c.hour!, minute: c.minute!, second: c.second!)
     }
 
+    @inline(__always)
+    private static func writeTwoDigits(_ v: Int, into buf: UnsafeMutablePointer<UInt8>, at offset: Int) {
+        let clamped = max(0, min(99, v))
+        buf[offset] = UInt8(48 + clamped / 10)
+        buf[offset + 1] = UInt8(48 + clamped % 10)
+    }
+
+    @inline(__always)
+    private static func writeFourDigits(_ v: Int, into buf: UnsafeMutablePointer<UInt8>, at offset: Int) {
+        let clamped = max(0, min(9999, v))
+        buf[offset] = UInt8(48 + (clamped / 1000) % 10)
+        buf[offset + 1] = UInt8(48 + (clamped / 100) % 10)
+        buf[offset + 2] = UInt8(48 + (clamped / 10) % 10)
+        buf[offset + 3] = UInt8(48 + clamped % 10)
+    }
+
     /// "2025-05-03T19:23:49"
     public var isoString: String {
-        String(format: "%04d-%02d-%02dT%02d:%02d:%02d", year, month, day, hour, minute, second)
+        guard year >= 0 && year <= 9999 else {
+            return String(format: "%04d-%02d-%02dT%02d:%02d:%02d", year, month, day, hour, minute, second)
+        }
+        return String(unsafeUninitializedCapacity: 19) { buf in
+            let p = buf.baseAddress!
+            Self.writeFourDigits(year, into: p, at: 0)
+            p[4] = 45
+            Self.writeTwoDigits(month, into: p, at: 5)
+            p[7] = 45
+            Self.writeTwoDigits(day, into: p, at: 8)
+            p[10] = 84
+            Self.writeTwoDigits(hour, into: p, at: 11)
+            p[13] = 58
+            Self.writeTwoDigits(minute, into: p, at: 14)
+            p[16] = 58
+            Self.writeTwoDigits(second, into: p, at: 17)
+            return 19
+        }
     }
 
     /// "2025-05" (the month key used for places)
-    public var monthKey: String { String(format: "%04d-%02d", year, month) }
+    public var monthKey: String {
+        guard year >= 0 && year <= 9999 else {
+            return String(format: "%04d-%02d", year, month)
+        }
+        return String(unsafeUninitializedCapacity: 7) { buf in
+            let p = buf.baseAddress!
+            Self.writeFourDigits(year, into: p, at: 0)
+            p[4] = 45
+            Self.writeTwoDigits(month, into: p, at: 5)
+            return 7
+        }
+    }
 
     /// "2025-05-03"
-    public var dayKey: String { String(format: "%04d-%02d-%02d", year, month, day) }
+    public var dayKey: String {
+        guard year >= 0 && year <= 9999 else {
+            return String(format: "%04d-%02d-%02d", year, month, day)
+        }
+        return String(unsafeUninitializedCapacity: 10) { buf in
+            let p = buf.baseAddress!
+            Self.writeFourDigits(year, into: p, at: 0)
+            p[4] = 45
+            Self.writeTwoDigits(month, into: p, at: 5)
+            p[7] = 45
+            Self.writeTwoDigits(day, into: p, at: 8)
+            return 10
+        }
+    }
 
     /// Seconds since 1970 treating the wall time as if it were UTC. Only meaningful for
     /// differences between two LocalDateTime values (e.g. "within 30 minutes").
     public var naiveSecondsSince1970: Int {
-        let components = DateComponents(year: year, month: month, day: day, hour: hour, minute: minute, second: second)
-        return Int(Self.utcCalendar.date(from: components)!.timeIntervalSince1970)
+        // Howard Hinnant's civil-from-days formula (proleptic Gregorian, exact for all modern dates).
+        let y = year - (month <= 2 ? 1 : 0)
+        let era = (y >= 0 ? y : y - 399) / 400
+        let yoe = y - era * 400
+        let doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        let days = era * 146097 + doe - 719468
+        return days * 86_400 + hour * 3_600 + minute * 60 + second
     }
 
     /// ISO 8601 with offset when known: "2025-05-03T19:23:49+05:30", else "2025-05-03T19:23:49".

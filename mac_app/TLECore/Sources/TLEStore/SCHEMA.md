@@ -1,7 +1,7 @@
 # Travel Location Extractor: database schema
 
 File: `~/Library/Application Support/Travel Location Extractor/library.sqlite` (SQLite, WAL mode).
-Schema version: `PRAGMA user_version` (currently **2**). It changes only through numbered migrations.
+Schema version: `PRAGMA user_version` (currently **3**). It changes only through numbered migrations.
 Open it read-only; the app is the only writer. Column names are plain snake_case.
 
 Conventions:
@@ -42,6 +42,8 @@ Unique on `(cluster_id, month)`.
 | country | TEXT | country name, NULL if unknown |
 | name_is_manual | INTEGER | 1 if the user typed the name (never overwritten by geocoding) |
 | media_count | INTEGER | number of media rows with this `place_id` |
+| photo_count | INTEGER | number of photo rows with this `place_id` |
+| video_count | INTEGER | number of video rows with this `place_id` |
 | first_captured, last_captured | TEXT | local time `YYYY-MM-DDTHH:MM:SS` of the earliest / latest member |
 
 ## Table `media`

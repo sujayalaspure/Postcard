@@ -5,7 +5,7 @@ import GRDB
 /// is set to the migration number inside the same transaction.
 public enum LibrarySchema {
     /// The schema version produced by the latest migration.
-    public static let currentVersion = 2
+    public static let currentVersion = 3
 
     static func makeMigrator() -> DatabaseMigrator {
         var migrator = DatabaseMigrator()
@@ -99,6 +99,36 @@ public enum LibrarySchema {
                 CREATE INDEX frame_tags_label ON frame_tags(label);
 
                 PRAGMA user_version = 2;
+                """)
+        }
+
+        // v3: materialized photo/video counts on places + covering indexes for timeline/place/visual queries.
+        migrator.registerMigration("v3") { db in
+            try db.execute(sql: """
+                ALTER TABLE places ADD COLUMN photo_count INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE places ADD COLUMN video_count INTEGER NOT NULL DEFAULT 0;
+
+                UPDATE places
+                SET photo_count = COALESCE(s.photos, 0),
+                    video_count = COALESCE(s.videos, 0)
+                FROM (
+                    SELECT place_id,
+                           COALESCE(SUM(kind = 'photo'), 0) AS photos,
+                           COALESCE(SUM(kind = 'video'), 0) AS videos
+                    FROM media
+                    WHERE place_id IS NOT NULL
+                    GROUP BY place_id
+                ) AS s
+                WHERE places.id = s.place_id;
+
+                CREATE INDEX IF NOT EXISTS media_place_captured_path ON media(place_id, captured_local, path);
+                CREATE INDEX IF NOT EXISTS media_place_kind ON media(place_id, kind);
+                CREATE INDEX IF NOT EXISTS media_captured_stats ON media(captured_local, kind, lat, lon);
+                CREATE INDEX IF NOT EXISTS media_timeline ON media(captured_local, path, place_id)
+                    WHERE place_id IS NOT NULL AND captured_local IS NOT NULL;
+                CREATE INDEX IF NOT EXISTS visual_index_model ON visual_index(model, error);
+
+                PRAGMA user_version = 3;
                 """)
         }
         return migrator

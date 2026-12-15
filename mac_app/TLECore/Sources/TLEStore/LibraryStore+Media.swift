@@ -46,12 +46,13 @@ extension LibraryStore {
     public func records(paths: [String]) throws -> [MediaRecord] {
         try pool.read { db in
             var result: [MediaRecord] = []
+            result.reserveCapacity(paths.count)
             for start in stride(from: 0, to: paths.count, by: Self.chunk) {
-                let slice = Array(paths[start..<min(start + Self.chunk, paths.count)])
+                let slice = paths[start..<min(start + Self.chunk, paths.count)]
                 let marks = Array(repeating: "?", count: slice.count).joined(separator: ",")
                 let rows = try Row.fetchAll(db, sql: "SELECT \(Self.recordColumns) FROM media WHERE path IN (\(marks))",
                                             arguments: StatementArguments(slice))
-                result += rows.map(Self.record(from:))
+                for row in rows { result.append(Self.record(from: row)) }
             }
             return result
         }
@@ -135,9 +136,14 @@ extension LibraryStore {
 
     private static func deleteMedia(_ db: Database, paths: [String]) throws -> Int {
         guard !paths.isEmpty else { return 0 }
-        let st = try db.cachedStatement(sql: "DELETE FROM media WHERE path = ?")
         var removed = 0
-        for p in paths { try st.execute(arguments: [p]); removed += db.changesCount }
+        for start in stride(from: 0, to: paths.count, by: Self.chunk) {
+            let slice = paths[start..<min(start + Self.chunk, paths.count)]
+            let marks = Array(repeating: "?", count: slice.count).joined(separator: ",")
+            try db.execute(sql: "DELETE FROM media WHERE path IN (\(marks))",
+                           arguments: StatementArguments(slice))
+            removed += db.changesCount
+        }
         try refreshPlaceStats(db)
         return removed
     }

@@ -34,6 +34,8 @@ public struct ExtractionOptions: Sendable {
     public var batchSize: Int = 500
     /// Minimum seconds between `.reading` progress updates (phase changes always emit).
     public var progressInterval: Double = 0.1
+    /// When false, skips GPS inference and place clustering (used when caller rebuilds library-wide).
+    public var clusterAndInfer: Bool = true
 
     public init() {}
 }
@@ -215,12 +217,19 @@ public final class ExtractionEngine: Sendable {
             emit(readingProgress(nil), force: true)
 
             // 4. infer + cluster
-            emit(ScanProgress(phase: .clustering, filesTotal: total, filesDone: total,
-                              cacheHits: counts.cacheHits), force: true)
             let all = records.values.sorted { $0.file.path < $1.file.path }
-            let inferred = GPSInference.infer(records: all, windowMinutes: options.inferenceWindowMinutes,
+            let inferred: [String: Coordinate]
+            let places: [PlaceRecord]
+            if options.clusterAndInfer {
+                emit(ScanProgress(phase: .clustering, filesTotal: total, filesDone: total,
+                                  cacheHits: counts.cacheHits), force: true)
+                inferred = GPSInference.infer(records: all, windowMinutes: options.inferenceWindowMinutes,
                                               radiusKm: options.clusterRadiusKm)
-            let places = PlaceBuilder.build(records: all, inferred: inferred, radiusKm: options.clusterRadiusKm)
+                places = PlaceBuilder.build(records: all, inferred: inferred, radiusKm: options.clusterRadiusKm)
+            } else {
+                inferred = [:]
+                places = []
+            }
             counts.total = all.count
             counts.located = all.reduce(0) { $0 + ($1.metadata.coordinate != nil ? 1 : 0) }
             counts.inferred = inferred.count

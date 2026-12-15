@@ -37,7 +37,10 @@ public struct MomentPlayerView: View {
         }
         .frame(minWidth: 760, idealWidth: 900, minHeight: 560, idealHeight: 680)
         .task(id: moment.id) { await show(moment) }
-        .onDisappear { player.pause() }
+        .onDisappear {
+            player.pause()
+            player.replaceCurrentItem(with: nil)
+        }
         .onKeyPress(.leftArrow) { step(-1); return .handled }
         .onKeyPress(.rightArrow) { step(1); return .handled }
         .onKeyPress(.escape) { dismiss(); return .handled }
@@ -130,15 +133,21 @@ public struct MomentPlayerView: View {
     private func show(_ m: Moment) async {
         player.pause()
         photo = nil
-        isOffline = !FileManager.default.fileExists(atPath: m.path)
-        guard !isOffline else { return }
-        let url = URL(fileURLWithPath: m.path)
+        let path = m.path
+        let available = await Task.detached(priority: .userInitiated) {
+            FileManager.default.fileExists(atPath: path)
+        }.value
+        guard !Task.isCancelled else { return }
+        isOffline = !available
+        guard available else { return }
+        let url = URL(fileURLWithPath: path)
         if m.isVideo {
             player.replaceCurrentItem(with: AVPlayerItem(url: url))
             await seek(m.timeSec ?? 0)
         } else {
-            let pixels = Int((NSScreen.main?.frame.width ?? 1600) * (NSScreen.main?.backingScaleFactor ?? 2))
-            photo = await Task.detached(priority: .userInitiated) { () -> NSImage? in
+            let screenPx = Int((NSScreen.main?.frame.width ?? 1600) * (NSScreen.main?.backingScaleFactor ?? 2))
+            let pixels = min(max(screenPx, 1200), 2400)
+            let loaded = await Task.detached(priority: .userInitiated) { () -> NSImage? in
                 guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
                       let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [
                           kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -147,13 +156,17 @@ public struct MomentPlayerView: View {
                       ] as CFDictionary) else { return nil }
                 return NSImage(cgImage: cg, size: .zero)
             }.value
+            guard !Task.isCancelled else { return }
+            photo = loaded
         }
     }
 
     /// Starts a second before the match so the moment isn't cut off.
     private func seek(_ seconds: Double) async {
         let t = CMTime(seconds: max(0, seconds - 1), preferredTimescale: 600)
-        await player.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero)
+        let tol = CMTime(seconds: 0.15, preferredTimescale: 600)
+        await player.seek(to: t, toleranceBefore: tol, toleranceAfter: tol)
+        guard !Task.isCancelled else { return }
         player.play()
     }
 }

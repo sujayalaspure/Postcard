@@ -10,6 +10,11 @@ struct LoadedThumbnail: @unchecked Sendable {
     let image: NSImage
 }
 
+private final class ThumbnailRequestBox: @unchecked Sendable {
+    let request: QLThumbnailGenerator.Request
+    init(_ request: QLThumbnailGenerator.Request) { self.request = request }
+}
+
 /// Limits how many thumbnails are generated at once. Newest requests run first (LIFO) so the
 /// cells currently on screen win over ones the user has already scrolled past.
 private actor GenerationLimiter {
@@ -46,26 +51,39 @@ final class ThumbnailLoader: @unchecked Sendable {
         directory = dir
     }
 
+    private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
+
+    static func memoryKey(path: String, size: Int64, pixels: Int) -> NSString {
+        "\(pixels)|\(size)|\(path)" as NSString
+    }
+
     static func key(path: String, size: Int64, pixels: Int) -> String {
         let digest = SHA256.hash(data: Data("\(path)|\(size)|\(pixels)".utf8))
-        return digest.map { String(format: "%02x", $0) }.joined()
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(64)
+        for byte in digest {
+            bytes.append(hexDigits[Int(byte >> 4)])
+            bytes.append(hexDigits[Int(byte & 0x0F)])
+        }
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     /// Synchronous memory-cache lookup, safe to call from a view body or task start.
     func cachedImage(path: String, size: Int64, pixels: Int) -> NSImage? {
-        memory.object(forKey: Self.key(path: path, size: size, pixels: pixels) as NSString)
+        memory.object(forKey: Self.memoryKey(path: path, size: size, pixels: pixels))
     }
 
     /// Returns a thumbnail of about `pixels` x `pixels` (aspect-fit), or nil when it can't be made
     /// (file missing, unsupported, or the task was cancelled).
     func thumbnail(path: String, size: Int64, pixels: Int) async -> LoadedThumbnail? {
-        let key = Self.key(path: path, size: size, pixels: pixels)
-        if let hit = memory.object(forKey: key as NSString) { return LoadedThumbnail(image: hit) }
+        let memKey = Self.memoryKey(path: path, size: size, pixels: pixels)
+        if let hit = memory.object(forKey: memKey) { return LoadedThumbnail(image: hit) }
         if Task.isCancelled { return nil }
 
+        let diskKey = Self.key(path: path, size: size, pixels: pixels)
         // Disk cache (cheap, so it doesn't count against the generation limit).
-        if let url = diskURL(key), let image = Self.decodedImage(at: url) {
-            store(image, key: key, pixels: pixels)
+        if let url = diskURL(diskKey), let image = Self.decodedImage(at: url) {
+            store(image, memKey: memKey, pixels: pixels)
             return LoadedThumbnail(image: image)
         }
 
@@ -77,13 +95,15 @@ final class ThumbnailLoader: @unchecked Sendable {
         PerfLog.recordIfSlow("ThumbnailLoader.generate", since: start, slowMs: 120,
                              detail: "\((path as NSString).lastPathComponent) px=\(pixels)")
         guard let (image, jpeg) = generated else { return nil }
-        if let url = diskURL(key) { try? jpeg.write(to: url, options: .atomic) }
-        store(image, key: key, pixels: pixels)
+        store(image, memKey: memKey, pixels: pixels)
+        if let url = diskURL(diskKey) {
+            Task.detached(priority: .utility) { try? jpeg.write(to: url, options: .atomic) }
+        }
         return LoadedThumbnail(image: image)
     }
 
-    private func store(_ image: NSImage, key: String, pixels: Int) {
-        memory.setObject(image, forKey: key as NSString, cost: pixels * pixels * 4)
+    private func store(_ image: NSImage, memKey: NSString, pixels: Int) {
+        memory.setObject(image, forKey: memKey, cost: pixels * pixels * 4)
     }
 
     /// Decodes the JPEG now, off the main thread. `NSImage(data:)` decodes lazily on first draw,
@@ -100,13 +120,16 @@ final class ThumbnailLoader: @unchecked Sendable {
     }
 
     private func generate(path: String, pixels: Int) async -> (NSImage, Data)? {
-        let request = QLThumbnailGenerator.Request(
+        let box = ThumbnailRequestBox(QLThumbnailGenerator.Request(
             fileAt: URL(fileURLWithPath: path),
             size: CGSize(width: pixels, height: pixels),
             scale: 1,
-            representationTypes: .thumbnail)
-        request.iconMode = false
-        guard let representation = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) else { return nil }
+            representationTypes: .thumbnail))
+        box.request.iconMode = false
+        guard let representation = try? await withTaskCancellationHandler(
+            operation: { try await QLThumbnailGenerator.shared.generateBestRepresentation(for: box.request) },
+            onCancel: { QLThumbnailGenerator.shared.cancel(box.request) }
+        ) else { return nil }
         let cgImage = representation.cgImage
         let bitmap = NSBitmapImageRep(cgImage: cgImage)
         guard let jpeg = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.82]) else { return nil }

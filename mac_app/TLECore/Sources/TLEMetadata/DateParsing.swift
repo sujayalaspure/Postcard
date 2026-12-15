@@ -20,9 +20,10 @@ public struct FilenameDate: Sendable, Hashable {
 
 public enum DateParsing {
     public static let minYear = 1990
+    private static let gregorianCalendar = Calendar(identifier: .gregorian)
 
     public static func yearIsPlausible(_ year: Int, now: Date = Date()) -> Bool {
-        let current = Calendar(identifier: .gregorian).component(.year, from: now)
+        let current = gregorianCalendar.component(.year, from: now)
         return year >= minYear && year <= current + 1
     }
 
@@ -78,10 +79,7 @@ public enum DateParsing {
     }
 
     private static func utcDate(_ l: LocalDateTime) -> Date? {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(identifier: "UTC")!
-        return cal.date(from: DateComponents(year: l.year, month: l.month, day: l.day,
-                                             hour: l.hour, minute: l.minute, second: l.second))
+        Date(timeIntervalSince1970: TimeInterval(l.naiveSecondsSince1970))
     }
 
     /// Converts an absolute instant to this Mac's local wall time.
@@ -100,15 +98,28 @@ public enum DateParsing {
     /// IMG_20250503_191149.jpg, "2025-05-03 19.11.49.mov" or "20250503".
     public static func fromFilename(_ name: String) -> FilenameDate? {
         let ns = name as NSString
+        let fullRange = NSRange(location: 0, length: ns.length)
+        @inline(__always)
+        func intGroup(_ m: NSTextCheckingResult, _ idx: Int) -> Int? {
+            guard idx < m.numberOfRanges else { return nil }
+            let r = m.range(at: idx)
+            guard r.location != NSNotFound, let range = Range(r, in: name) else { return nil }
+            return Int(name[range])
+        }
+        var found: FilenameDate?
         for regex in filenameRegexes {
-            for m in regex.matches(in: name, range: NSRange(location: 0, length: ns.length)) {
-                let p = groups(m, in: name).compactMap { $0.flatMap(Int.init) }
-                guard p.count >= 3, yearIsPlausible(p[0]),
-                      let l = LocalDateTime(validating: p[0], p[1], p[2],
-                                            p.count > 3 ? p[3] : 0, p.count > 4 ? p[4] : 0, p.count > 5 ? p[5] : 0)
-                else { continue }
-                return FilenameDate(local: l, hasTimeComponent: l.hour != 0 || l.minute != 0 || l.second != 0)
+            regex.enumerateMatches(in: name, range: fullRange) { m, _, stop in
+                guard let m,
+                      let y = intGroup(m, 1), yearIsPlausible(y),
+                      let mo = intGroup(m, 2), let d = intGroup(m, 3) else { return }
+                let h = intGroup(m, 4) ?? 0
+                let mi = intGroup(m, 5) ?? 0
+                let s = intGroup(m, 6) ?? 0
+                guard let l = LocalDateTime(validating: y, mo, d, h, mi, s) else { return }
+                found = FilenameDate(local: l, hasTimeComponent: l.hour != 0 || l.minute != 0 || l.second != 0)
+                stop.pointee = true
             }
+            if let found { return found }
         }
         return nil
     }

@@ -45,10 +45,9 @@ extension LibraryStore {
 
             let insert = try db.cachedStatement(sql: """
                 INSERT INTO places (cluster_id, month, lat, lon, name, country, name_is_manual,
-                                    media_count, first_captured, last_captured)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                    media_count, photo_count, video_count, first_captured, last_captured)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
                 """)
-            let assign = try db.cachedStatement(sql: "UPDATE media SET place_id = ? WHERE path = ?")
             var carried = 0
 
             for p in places {
@@ -68,15 +67,93 @@ extension LibraryStore {
                     p.mediaPaths.count, p.firstCaptured?.isoString, p.lastCaptured?.isoString,
                 ])
                 let placeID = db.lastInsertedRowID
-                for path in p.mediaPaths { try assign.execute(arguments: [placeID, path]) }
+                for start in stride(from: 0, to: p.mediaPaths.count, by: 500) {
+                    let slice = p.mediaPaths[start..<min(start + 500, p.mediaPaths.count)]
+                    let marks = Array(repeating: "?", count: slice.count).joined(separator: ",")
+                    var args: [(any DatabaseValueConvertible)?] = [placeID]
+                    args.reserveCapacity(1 + slice.count)
+                    for path in slice { args.append(path) }
+                    try db.execute(sql: "UPDATE media SET place_id = ? WHERE path IN (\(marks))",
+                                   arguments: StatementArguments(args))
+                }
             }
 
             if !inferred.isEmpty {
-                let st = try db.cachedStatement(sql: "UPDATE media SET lat = ?, lon = ?, gps_source = 'inferred' WHERE path = ?")
-                for (path, c) in inferred { try st.execute(arguments: [c.latitude, c.longitude, path]) }
+                if inferred.count <= 16 {
+                    let st = try db.cachedStatement(sql: "UPDATE media SET lat = ?, lon = ?, gps_source = 'inferred' WHERE path = ?")
+                    for (path, c) in inferred { try st.execute(arguments: [c.latitude, c.longitude, path]) }
+                } else {
+                    try db.execute(sql: "CREATE TEMP TABLE _tle_inferred (path TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL)")
+                    let pairs = Array(inferred)
+                    for start in stride(from: 0, to: pairs.count, by: 250) {
+                        let slice = pairs[start..<min(start + 250, pairs.count)]
+                        let values = Array(repeating: "(?, ?, ?)", count: slice.count).joined(separator: ",")
+                        var args: [(any DatabaseValueConvertible)?] = []
+                        args.reserveCapacity(slice.count * 3)
+                        for (path, c) in slice {
+                            args.append(path)
+                            args.append(c.latitude)
+                            args.append(c.longitude)
+                        }
+                        try db.execute(sql: "INSERT INTO _tle_inferred (path, lat, lon) VALUES \(values)",
+                                       arguments: StatementArguments(args))
+                    }
+                    try db.execute(sql: """
+                        UPDATE media
+                        SET lat = i.lat, lon = i.lon, gps_source = 'inferred'
+                        FROM _tle_inferred AS i
+                        WHERE media.path = i.path
+                        """)
+                    try db.execute(sql: "DROP TABLE _tle_inferred")
+                }
             }
+
             try Self.refreshPlaceStats(db)
             return carried
+        }
+    }
+
+    /// Known place names/countries keyed by `(clusterID, lat, lon, name, country, nameIsManual)`
+    /// without scanning media counts or opening a second `DatabasePool`.
+    public func knownPlaceNames() throws -> [(clusterID: String, lat: Double, lon: Double, name: String, country: String?, nameIsManual: Bool)] {
+        try pool.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT cluster_id, lat, lon, name, country, name_is_manual
+                FROM places
+                WHERE name IS NOT NULL AND name != ''
+                """).map {
+                    (clusterID: $0[0], lat: $0[1], lon: $0[2], name: $0[3], country: $0[4], nameIsManual: ($0[5] as Int64) != 0)
+                }
+        }
+    }
+
+    /// Lightweight place list `(id, clusterID, month, lat, lon)` for name-hint matching.
+    public func allPlaceCoordinates() throws -> [(id: Int64, clusterID: String, month: String, lat: Double, lon: Double)] {
+        try pool.read { db in
+            try Row.fetchAll(db, sql: "SELECT id, cluster_id, month, lat, lon FROM places").map {
+                (id: $0[0], clusterID: $0[1], month: $0[2], lat: $0[3], lon: $0[4])
+            }
+        }
+    }
+
+    /// Applies a batch of name updates inside one SQLite write transaction.
+    public func applyPlaceNameHints(
+        _ hints: [(id: Int64, name: String, country: String?, manual: Bool)]
+    ) throws -> Int {
+        guard !hints.isEmpty else { return 0 }
+        return try pool.write { db in
+            var named = 0
+            let renameSt = try db.cachedStatement(sql: "UPDATE places SET name = ?, name_is_manual = 1 WHERE id = ?")
+            for h in hints {
+                if h.manual {
+                    try renameSt.execute(arguments: [h.name, h.id])
+                    if db.changesCount > 0 { named += 1 }
+                    if let c = h.country { _ = try Self.writeGeocodedName(db, id: h.id, name: h.name, country: c) }
+                } else {
+                    if try Self.writeGeocodedName(db, id: h.id, name: h.name, country: h.country) { named += 1 }
+                }
+            }
+            return named
         }
     }
 

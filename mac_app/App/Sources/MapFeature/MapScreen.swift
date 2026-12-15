@@ -3,17 +3,22 @@ import MapKit
 import SwiftUI
 import TLEModels
 
+@MainActor
+private final class MapCameraState {
+    var camera: MapCamera?
+    var visibleRegion: MKCoordinateRegion?
+}
+
 /// Main map: one marker per filtered place, optional route, overlay controls.
 public struct MapScreen: View {
     @Environment(AppModel.self) private var model
     @State private var position: MapCameraPosition = .automatic
     @State private var hadPlaces = false
-    /// Latest camera reported by the map, used as the starting point for scroll-to-zoom.
-    @State private var camera: MapCamera?
-    /// Latest visible region, used to tell how far out the user is zoomed (in km).
-    @State private var visibleRegion: MKCoordinateRegion?
+    /// Latest camera/region reported by the map without triggering `MapScreen.body` re-evaluations.
+    @State private var cameraState = MapCameraState()
     /// Trip playback (flies the map from stop to stop).
     @State private var player = TripPlayer()
+    @State private var selectionGuard = SelectionBounceGuard()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let requests = PlaybackRequests.shared
 
@@ -31,9 +36,13 @@ public struct MapScreen: View {
         let places = model.filteredPlaces
         let selection = Binding<Int64?>(
             get: { model.selectedPlaceID },
-            set: { model.selectedPlaceID = $0 }
+            set: { newValue in
+                guard newValue != model.selectedPlaceID else { return }
+                guard selectionGuard.shouldAccept(newValue, current: model.selectedPlaceID) else { return }
+                model.selectedPlaceID = newValue
+            }
         )
-        let maxCount = max(places.map(\.mediaCount).max() ?? 1, 1)
+        let maxCount = max(places.max(by: { $0.mediaCount < $1.mediaCount })?.mediaCount ?? 1, 1)
         let trips = model.settings.showRoute ? model.trips : []
         let focused = model.settings.showRoute ? model.focusedTrip(in: trips) : nil
         let focusedPlaces = focused?.placeIDs
@@ -51,20 +60,7 @@ public struct MapScreen: View {
                         .stroke(TripStyle.color(trip).opacity(dim ? 0.3 : 0.9), style: StrokeStyle(lineWidth: dim ? 1.5 : 3, lineCap: .round, lineJoin: .round))
                 }
                 if let trip = focused, player.isActive, player.trip?.id == trip.id {
-                    // Playback: the remaining route is faint, the travelled part bright and thick.
-                    let color = TripStyle.color(trip)
-                    if player.remaining.count > 1 {
-                        MapPolyline(coordinates: player.remaining)
-                            .stroke(.white.opacity(0.6), style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round))
-                        MapPolyline(coordinates: player.remaining)
-                            .stroke(color.opacity(0.4), style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
-                    }
-                    if player.travelled.count > 1 {
-                        MapPolyline(coordinates: player.travelled)
-                            .stroke(.white, style: StrokeStyle(lineWidth: 11, lineCap: .round, lineJoin: .round))
-                        MapPolyline(coordinates: player.travelled)
-                            .stroke(color, style: StrokeStyle(lineWidth: 6.5, lineCap: .round, lineJoin: .round))
-                    }
+                    PlaybackRouteContent(player: player, trip: trip)
                 } else if let trip = focused {
                     let path = RouteGeometry.path(for: trip)
                     MapPolyline(coordinates: path)
@@ -80,18 +76,16 @@ public struct MapScreen: View {
                     }
                 }
                 PlaceMarkers(places: places, style: model.settings.markerStyle, maxCount: maxCount,
-                             covers: model.placeAnnotations.compactMapValues(\.coverPath),
-                             focusedPlaces: focusedPlaces, selectedID: model.selectedPlaceID)
+                             covers: model.placeCoverPaths,
+                             focusedPlaces: focusedPlaces)
                 if let trip = focused {
                     ForEach(stopLabels(for: trip)) { label in
                         Annotation("", coordinate: label.coordinate, anchor: .center) {
                             StopBadge(text: label.text, isStart: label.isStart, color: TripStyle.color(trip))
                         }
                     }
-                    if player.isActive, player.trip?.id == trip.id, let marker = player.marker {
-                        Annotation("", coordinate: marker, anchor: .center) {
-                            PlaybackMarker(color: TripStyle.color(trip))
-                        }
+                    if player.isActive, player.trip?.id == trip.id {
+                        PlaybackMarkerContent(player: player, trip: trip)
                     }
                 }
             }
@@ -102,8 +96,8 @@ public struct MapScreen: View {
             }
             .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
             .onMapCameraChange(frequency: .continuous) { context in
-                camera = context.camera
-                visibleRegion = context.region
+                cameraState.camera = context.camera
+                cameraState.visibleRegion = context.region
             }
             .background {
                 PlaybackInputCatcher(isEnabled: player.isActive,
@@ -112,11 +106,11 @@ public struct MapScreen: View {
             }
             .background {
                 ScrollZoomCatcher(isEnabled: !model.showSearch) { point, factor in
-                    guard let current = camera else { return }
+                    guard let current = cameraState.camera else { return }
                     player.userInteracted()
                     let anchor = proxy.convert(point, from: .local)
                     let next = ScrollZoomMath.zoom(current, by: factor, around: anchor)
-                    camera = next
+                    cameraState.camera = next
                     position = .camera(next)
                 }
             }
@@ -204,7 +198,7 @@ public struct MapScreen: View {
             // Pan to the place but keep the user's current zoom (and heading/pitch), so selecting
             // a marker never jumps in or out. The place panel opening narrows the map, so
             // centring keeps the selected place in view.
-            let current = camera
+            let current = cameraState.camera
             let center = CLLocationCoordinate2D(latitude: p.latitude, longitude: p.longitude)
             if model.settings.zoomOnSelect {
                 // Zoom in to about `selectionZoomKm` km around the place (Settings ▸ General), but
@@ -212,7 +206,7 @@ public struct MapScreen: View {
                 let targetKm = min(max(model.settings.selectionZoomKm, AppSettings.selectionZoomRange.lowerBound),
                                    AppSettings.selectionZoomRange.upperBound)
                 let metres = targetKm * 1000
-                if let visibleKm = Self.visibleKm(visibleRegion), visibleKm <= targetKm * 1.05 {
+                if let visibleKm = Self.visibleKm(cameraState.visibleRegion), visibleKm <= targetKm * 1.05 {
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) {
                         position = .camera(MapCamera(centerCoordinate: center,
                                                      distance: current?.distance ?? metres,
@@ -321,8 +315,13 @@ public struct MapScreen: View {
     }
 
     private func fit(coordinates: [Coordinate], animated: Bool, duration: Double = 0.6) {
-        guard let minLat = coordinates.map(\.latitude).min(), let maxLat = coordinates.map(\.latitude).max(),
-              let minLon = coordinates.map(\.longitude).min(), let maxLon = coordinates.map(\.longitude).max() else { return }
+        guard let first = coordinates.first else { return }
+        var minLat = first.latitude, maxLat = first.latitude
+        var minLon = first.longitude, maxLon = first.longitude
+        for c in coordinates {
+            minLat = min(minLat, c.latitude); maxLat = max(maxLat, c.latitude)
+            minLon = min(minLon, c.longitude); maxLon = max(maxLon, c.longitude)
+        }
         let region = MKCoordinateRegion(
             center: CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2, longitude: (minLon + maxLon) / 2),
             span: MKCoordinateSpan(latitudeDelta: max((maxLat - minLat) * 1.4, 0.05),
@@ -358,37 +357,70 @@ public struct MapScreen: View {
     }
 }
 
+private struct PlaybackRouteContent: MapContent {
+    let player: TripPlayer
+    let trip: Trip
+
+    var body: some MapContent {
+        let color = TripStyle.color(trip)
+        if player.remaining.count > 1 {
+            MapPolyline(coordinates: player.remaining)
+                .stroke(.white.opacity(0.6), style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round))
+            MapPolyline(coordinates: player.remaining)
+                .stroke(color.opacity(0.4), style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+        }
+        if player.travelled.count > 1 {
+            MapPolyline(coordinates: player.travelled)
+                .stroke(.white, style: StrokeStyle(lineWidth: 11, lineCap: .round, lineJoin: .round))
+            MapPolyline(coordinates: player.travelled)
+                .stroke(color, style: StrokeStyle(lineWidth: 6.5, lineCap: .round, lineJoin: .round))
+        }
+    }
+}
+
+private struct PlaybackMarkerContent: MapContent {
+    let player: TripPlayer
+    let trip: Trip
+
+    var body: some MapContent {
+        if let marker = player.marker {
+            Annotation("", coordinate: marker, anchor: .center) {
+                PlaybackMarker(color: TripStyle.color(trip))
+            }
+        }
+    }
+}
+
 /// One marker per place. Its own MapContent with plain-value inputs, so SwiftUI skips the
-/// (expensive, ~0.1 ms per marker) marker diff when the map redraws for anything else.
+/// (expensive, ~0.1 ms per marker) marker diff when the map redraws or selection changes.
 private struct PlaceMarkers: MapContent {
+    @Environment(AppModel.self) private var model
     let places: [PlaceSummary]
     let style: MarkerStyle
     let maxCount: Int
     let covers: [Int64: String]
     let focusedPlaces: Set<Int64>?
-    let selectedID: Int64?
 
     var body: some MapContent {
         ForEach(places, id: \.id) { place in
             let coord = CLLocationCoordinate2D(latitude: place.latitude, longitude: place.longitude)
-            let isSelected = place.id == selectedID
             let faded = focusedPlaces.map { !$0.contains(place.id) } ?? false
             switch style {
             case .pins:
                 if let cover = covers[place.id] {
                     Annotation(Self.title(for: place), coordinate: coord, anchor: .bottom) {
-                        CoverMarker(path: cover, isSelected: isSelected)
+                        CoverMarker(selection: model.selectionBox(for: place.id), path: cover)
                             .opacity(faded ? 0.4 : 1)
                     }
                     .tag(place.id)
                 } else {
                     Marker(Self.title(for: place), systemImage: "camera.fill", coordinate: coord)
-                        .tint(isSelected ? .red : (faded ? .gray.opacity(0.5) : .blue))
+                        .tint(faded ? .gray.opacity(0.5) : .blue)
                         .tag(place.id)
                 }
             case .dots:
                 Annotation(Self.title(for: place), coordinate: coord, anchor: .center) {
-                    PlaceDot(count: place.mediaCount, maxCount: maxCount, isSelected: isSelected)
+                    PlaceDot(selection: model.selectionBox(for: place.id), count: place.mediaCount, maxCount: maxCount)
                         .opacity(faded ? 0.35 : 1)
                 }
                 .tag(place.id)
@@ -402,14 +434,53 @@ private struct PlaceMarkers: MapContent {
     }
 }
 
+/// Guards against a SwiftUI/MapKit bug where `Map(selection:)` oscillates back and forth
+/// between two nearby/recently-selected pins every ~36ms without user input.
+@MainActor
+private final class SelectionBounceGuard {
+    private var previousNonNilID: Int64?
+    private var lastNonNilAt: ContinuousClock.Instant?
+    private var handledClickTimestamp: TimeInterval?
+
+    func shouldAccept(_ newValue: Int64?, current: Int64?) -> Bool {
+        let event = NSApp.currentEvent
+        let isInputEvent = event.map { [.leftMouseDown, .leftMouseUp, .keyDown].contains($0.type) } ?? false
+        let isFreshClick = isInputEvent && event?.timestamp != handledClickTimestamp
+        let withinBounceWindow = lastNonNilAt.map { ContinuousClock.now - $0 < .milliseconds(500) } ?? false
+
+        if newValue == nil {
+            if withinBounceWindow && !isFreshClick {
+                PerfLog.event("MAP", "suppressed deselect bounce \(current.map(String.init) ?? "nil") -> nil", warn: true)
+                return false
+            }
+            if let current { previousNonNilID = current }
+            return true
+        }
+
+        if let prev = previousNonNilID,
+           newValue == prev,
+           !isFreshClick,
+           withinBounceWindow {
+            PerfLog.event("MAP", "suppressed selection bounce \(current.map(String.init) ?? "nil") -> \(newValue.map(String.init) ?? "nil")", warn: true)
+            return false
+        }
+
+        if let current { previousNonNilID = current }
+        lastNonNilAt = .now
+        if isInputEvent { handledClickTimestamp = event?.timestamp }
+        return true
+    }
+}
+
 /// Lightweight circle marker; area scales with media count.
 private struct PlaceDot: View {
+    let selection: PlaceSelectionBox
     let count: Int
     let maxCount: Int
-    let isSelected: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let isSelected = selection.isSelected
         let t = sqrt(Double(max(count, 1)) / Double(maxCount))
         let size = 8 + 18 * t
         Circle()
@@ -447,22 +518,33 @@ private struct EmptyMapState: View {
 
 /// Round photo marker for places with a cover photo (pin-like, with a pointer at the bottom).
 struct CoverMarker: View {
+    let selection: PlaceSelectionBox
     let path: String
-    let isSelected: Bool
 
     var body: some View {
+        let isSelected = selection.isSelected
         VStack(spacing: -2) {
-            CoverImage(path: path, pixels: 96)
-                .frame(width: isSelected ? 46 : 36, height: isSelected ? 46 : 36)
-                .clipShape(Circle())
-                .overlay(Circle().stroke(isSelected ? Color.red : .white, lineWidth: isSelected ? 3 : 2.5))
-                .shadow(color: .black.opacity(0.3), radius: 3, y: 1)
+            CoverImage(path: path, pixels: 96) { failed in
+                ZStack {
+                    Color.blue
+                    if failed {
+                        Image(systemName: "camera.fill")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                }
+            }
+            .frame(width: 46, height: 46)
+            .clipShape(Circle())
+            .overlay(Circle().stroke(isSelected ? Color.red : .white, lineWidth: isSelected ? 3 : 2.5))
+            .shadow(color: .black.opacity(0.3), radius: 3, y: 1)
             Image(systemName: "triangle.fill")
                 .font(.system(size: 8))
                 .rotationEffect(.degrees(180))
                 .foregroundStyle(isSelected ? Color.red : .white)
                 .shadow(color: .black.opacity(0.2), radius: 1, y: 1)
         }
+        .scaleEffect(isSelected ? 1 : 36.0 / 46.0, anchor: .bottom)
         .animation(.easeOut(duration: 0.15), value: isSelected)
     }
 }

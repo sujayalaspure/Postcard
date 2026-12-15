@@ -23,9 +23,7 @@ public enum LibraryStoreError: Error, Sendable, Equatable {
 enum Timestamps {
     /// UTC "2025-05-03T13:53:49Z", used for folders.added_at / last_scan_at.
     static func iso(_ date: Date) -> String {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime]
-        return f.string(from: date)
+        date.ISO8601Format()
     }
 }
 
@@ -39,9 +37,7 @@ func normalizedFolderPath(_ path: String) -> String {
 /// SQL fragment selecting a PlaceSummary (alias `p` for places).
 let placeSummarySelect = """
     SELECT p.id, p.cluster_id, p.month, p.lat, p.lon, p.name, p.country, p.name_is_manual, p.media_count,
-           (SELECT COUNT(*) FROM media m WHERE m.place_id = p.id AND m.kind = 'photo') AS photo_count,
-           (SELECT COUNT(*) FROM media m WHERE m.place_id = p.id AND m.kind = 'video') AS video_count,
-           p.first_captured, p.last_captured
+           p.photo_count, p.video_count, p.first_captured, p.last_captured
     FROM places p
     """
 

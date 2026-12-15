@@ -249,33 +249,32 @@ public enum LibraryInterchange {
     /// Applies names: same (clusterID, month) first, else nearest place in the same month within 3 km.
     static func applyNames(_ hints: [NameHint], store: LibraryStore) throws -> Int {
         guard !hints.isEmpty else { return 0 }
-        let places = try store.makeQueries().allPlaces()
-        var byKey: [String: PlaceSummary] = [:]
-        var byMonth: [String: [PlaceSummary]] = [:]
+        let places = try store.allPlaceCoordinates()
+        typealias PlaceTarget = (id: Int64, clusterID: String, month: String, lat: Double, lon: Double)
+        var byKey: [String: PlaceTarget] = [:]
+        byKey.reserveCapacity(places.count)
+        var byMonth: [String: [PlaceTarget]] = [:]
         for p in places {
             byKey[p.clusterID + "|" + p.month] = p
             byMonth[p.month, default: []].append(p)
         }
-        var named = 0
+        var batch: [(id: Int64, name: String, country: String?, manual: Bool)] = []
+        batch.reserveCapacity(hints.count)
         // Manual names last so they win over automatic hints for the same place.
         for hint in hints.sorted(by: { !$0.manual && $1.manual }) {
-            var target: PlaceSummary?
+            var target: PlaceTarget?
             if hint.matchByClusterID { target = byKey[hint.clusterID + "|" + hint.month] }
             if target == nil {
                 var best = nameMatchKm
                 for p in byMonth[hint.month] ?? [] {
-                    let d = Haversine.distanceKm(hint.coordinate, Coordinate(latitude: p.latitude, longitude: p.longitude))
+                    let d = Haversine.distanceKm(hint.coordinate, Coordinate(latitude: p.lat, longitude: p.lon))
                     if d <= best { best = d; target = p }
                 }
             }
             guard let target else { continue }
-            let ok = hint.manual
-                ? try store.renamePlace(id: target.id, name: hint.name)
-                : try store.setPlaceName(id: target.id, name: hint.name, country: hint.country)
-            if hint.manual, let c = hint.country { _ = try store.setPlaceName(id: target.id, name: hint.name, country: c) }
-            if ok { named += 1 }
+            batch.append((id: target.id, name: hint.name, country: hint.country, manual: hint.manual))
         }
-        return named
+        return try store.applyPlaceNameHints(batch)
     }
 
     // MARK: Helpers

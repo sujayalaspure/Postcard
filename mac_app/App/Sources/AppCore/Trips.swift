@@ -22,9 +22,19 @@ public struct TripStop: Sendable, Hashable, Identifiable {
 
 public struct Trip: Sendable, Hashable, Identifiable {
     public var id: String { start }
-    public var start: String        // local ISO of the first visit
-    public var end: String
-    public var stops: [TripStop]
+    public var start: String {        // local ISO of the first visit
+        didSet { dateRangeTitle = TripFormat.range(start, end) }
+    }
+    public var end: String {
+        didSet { dateRangeTitle = TripFormat.range(start, end) }
+    }
+    public var stops: [TripStop] {
+        didSet {
+            placeIDs = Set(stops.map(\.placeID))
+            mediaCount = stops.reduce(0) { $0 + $1.mediaCount }
+            distanceKm = Self.computeDistanceKm(stops)
+        }
+    }
     public var colorIndex: Int
     /// User-given name (Trip card header), matched back after every rebuild.
     public var name: String?
@@ -37,20 +47,45 @@ public struct Trip: Sendable, Hashable, Identifiable {
     /// Photo folder of a trip the user created by hand; nil for detected trips.
     public internal(set) var folder: String?
 
+    /// Precomputed derived properties (kept in sync on mutation).
+    public private(set) var placeIDs: Set<Int64>
+    public private(set) var mediaCount: Int
+    /// e.g. "13 Mar – 13 Apr 2026"
+    public private(set) var dateRangeTitle: String
+    /// Total straight-line distance between consecutive stops, in km.
+    public private(set) var distanceKm: Double
+
+    public init(start: String, end: String, stops: [TripStop], colorIndex: Int,
+                name: String? = nil, note: String? = nil, coverPath: String? = nil,
+                annotationIndex: Int? = nil, folder: String? = nil) {
+        self.start = start
+        self.end = end
+        self.stops = stops
+        self.colorIndex = colorIndex
+        self.name = name
+        self.note = note
+        self.coverPath = coverPath
+        self.annotationIndex = annotationIndex
+        self.folder = folder
+        self.placeIDs = Set(stops.map(\.placeID))
+        self.mediaCount = stops.reduce(0) { $0 + $1.mediaCount }
+        self.dateRangeTitle = TripFormat.range(start, end)
+        self.distanceKm = Self.computeDistanceKm(stops)
+    }
+
+    private static func computeDistanceKm(_ stops: [TripStop]) -> Double {
+        guard stops.count > 1 else { return 0 }
+        var total = 0.0
+        for i in 1..<stops.count {
+            total += haversineKm(stops[i - 1].coordinate, stops[i].coordinate)
+        }
+        return total
+    }
+
     /// The name if set, else the date range.
     public var displayTitle: String { name ?? dateRangeTitle }
 
-    public var placeIDs: Set<Int64> { Set(stops.map(\.placeID)) }
     public var coordinates: [Coordinate] { stops.map(\.coordinate) }
-    public var mediaCount: Int { stops.reduce(0) { $0 + $1.mediaCount } }
-
-    /// e.g. "13 Mar – 13 Apr 2026"
-    public var dateRangeTitle: String { TripFormat.range(start, end) }
-
-    /// Total straight-line distance between consecutive stops, in km.
-    public var distanceKm: Double {
-        zip(stops, stops.dropFirst()).reduce(0) { $0 + haversineKm($1.0.coordinate, $1.1.coordinate) }
-    }
 }
 
 public enum TripBuilder {
@@ -131,19 +166,24 @@ public enum TripBuilder {
     /// so it stays visible in the list.
     public static func manual(_ names: [TripName], timeline: [TimedPoint], places: [PlaceSummary],
                               include: (PlaceSummary) -> Bool = { _ in true }) -> [Trip] {
+        let manualEntries = names.enumerated().compactMap { index, saved -> (Int, TripName, String)? in
+            guard let folder = saved.folder else { return nil }
+            return (index, saved, folder.hasSuffix("/") ? folder : folder + "/")
+        }
+        guard !manualEntries.isEmpty else { return [] }
+        let includedPlaces = places.filter(include)
         var trips: [Trip] = []
-        for (index, saved) in names.enumerated() {
-            guard let folder = saved.folder else { continue }
-            let prefix = folder.hasSuffix("/") ? folder : folder + "/"
+        trips.reserveCapacity(manualEntries.count)
+        for (index, saved, prefix) in manualEntries {
             let points = timeline.filter { $0.path.hasPrefix(prefix) && $0.iso >= saved.start && $0.iso <= saved.end }
-            var trip = build(timeline: points, places: places, include: include,
+            var trip = build(timeline: points, places: includedPlaces, include: { _ in true },
                              gapHours: 1_000_000, minDistanceKm: 0, minPlaces: 1).first
                 ?? Trip(start: saved.start, end: saved.end, stops: [], colorIndex: 0)
             trip.name = saved.name.isEmpty ? nil : saved.name
             trip.note = (saved.note ?? "").isEmpty ? nil : saved.note
             trip.coverPath = saved.coverPath
             trip.annotationIndex = index
-            trip.folder = folder
+            trip.folder = saved.folder
             trips.append(trip)
         }
         return trips
@@ -209,11 +249,15 @@ public struct TimedPoint: Sendable, Hashable {
 }
 
 enum TripFormat {
-    static func range(_ start: String, _ end: String) -> String {
-        guard let a = LocalDateTime(isoString: start), let b = LocalDateTime(isoString: end) else { return start }
+    private static let shortMonthSymbols: [String] = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.locale = .autoupdatingCurrent
-        let months = calendar.shortStandaloneMonthSymbols
+        return calendar.shortStandaloneMonthSymbols
+    }()
+
+    static func range(_ start: String, _ end: String) -> String {
+        guard let a = LocalDateTime(isoString: start), let b = LocalDateTime(isoString: end) else { return start }
+        let months = shortMonthSymbols
         let left = "\(a.day) \(months[a.month - 1])"
         if a.dayKey == b.dayKey { return "\(left) \(a.year)" }
         if a.year == b.year { return "\(left) – \(b.day) \(months[b.month - 1]) \(b.year)" }
@@ -279,13 +323,19 @@ enum TripNameMatcher {
     /// Assigns saved names to trips: each name goes to the trip with the largest time overlap
     /// (ties: closest start). A trip gets at most one name.
     static func apply(_ names: [TripName], to trips: inout [Trip]) {
-        func seconds(_ s: String) -> Int? { LocalDateTime(isoString: s)?.naiveSecondsSince1970 }
+        guard !names.isEmpty, !trips.isEmpty else { return }
+        let tripBounds: [(start: Int, end: Int)?] = trips.map { trip in
+            guard let s = LocalDateTime(isoString: trip.start)?.naiveSecondsSince1970,
+                  let e = LocalDateTime(isoString: trip.end)?.naiveSecondsSince1970 else { return nil }
+            return (s, e)
+        }
         var taken = Set<Int>()
         for (savedIndex, saved) in names.enumerated() where saved.folder == nil {
-            guard let s0 = seconds(saved.start), let e0 = seconds(saved.end) else { continue }
+            guard let s0 = LocalDateTime(isoString: saved.start)?.naiveSecondsSince1970,
+                  let e0 = LocalDateTime(isoString: saved.end)?.naiveSecondsSince1970 else { continue }
             var best: (index: Int, overlap: Int, startGap: Int)?
-            for (i, trip) in trips.enumerated() where !taken.contains(i) {
-                guard let s1 = seconds(trip.start), let e1 = seconds(trip.end) else { continue }
+            for i in trips.indices where !taken.contains(i) {
+                guard let (s1, e1) = tripBounds[i] else { continue }
                 let overlap = min(e0, e1) - max(s0, s1)
                 guard overlap >= 0 else { continue }
                 let gap = abs(s1 - s0)

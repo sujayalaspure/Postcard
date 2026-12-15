@@ -57,7 +57,7 @@ let package = Package(
         .testTarget(name: "TLEMetadataTests", dependencies: ["TLEMetadata"]),
         .testTarget(name: "TLEExtractionTests", dependencies: ["TLEExtraction"]),
         .testTarget(name: "TLEStoreTests", dependencies: ["TLEStore"]),
-        .testTarget(name: "TLELibraryTests", dependencies: ["TLELibrary", "TLEStore", "TLEModels"]),
+        .testTarget(name: "TLELibraryTests", dependencies: ["TLELibrary", "TLEStore", "TLEModels", "TLEVision"]),
         .testTarget(name: "TLEVisionTests", dependencies: ["TLEVision", "TLEModels"]),
         .testTarget(name: "TLEMCPTests", dependencies: ["TLEMCP", "TLEStore"]),
     ]

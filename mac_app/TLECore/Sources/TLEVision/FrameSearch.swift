@@ -43,20 +43,39 @@ public struct FrameSearch: Sendable {
     public func scores(for query: [Float]) -> [Float] {
         let n = embeddings.count, d = embeddings.dimension
         precondition(query.count == d, "query dimension \(query.count) != \(d)")
+        guard n > 0 else { return [] }
+        let chunkSize = 1024
         var scores = [Float](repeating: 0, count: n)
-        var rows = [Float](repeating: 0, count: Self.block * d)
-        var start = 0
-        while start < n {
-            let count = min(Self.block, n - start)
-            EmbeddingCodec.decode(embeddings.packed, into: &rows, offset: start * d, count: count * d)
+        let chunkCount = (n + chunkSize - 1) / chunkSize
+        if chunkCount == 1 {
+            var rows = [Float](repeating: 0, count: n * d)
+            EmbeddingCodec.decode(embeddings.packed, into: &rows, offset: 0, count: n * d)
             rows.withUnsafeBufferPointer { m in
                 scores.withUnsafeMutableBufferPointer { out in
-                    // out[start..<start+count] = M (count×d) · query (d×1)
-                    vDSP_mmul(m.baseAddress!, 1, query, 1, out.baseAddress! + start, 1,
+                    vDSP_mmul(m.baseAddress!, 1, query, 1, out.baseAddress!, 1,
+                              vDSP_Length(n), 1, vDSP_Length(d))
+                }
+            }
+            return scores
+        }
+
+        final class SendableOut: @unchecked Sendable {
+            let ptr: UnsafeMutablePointer<Float>
+            init(_ ptr: UnsafeMutablePointer<Float>) { self.ptr = ptr }
+        }
+        let packed = embeddings.packed
+        scores.withUnsafeMutableBufferPointer { out in
+            let outBox = SendableOut(out.baseAddress!)
+            DispatchQueue.concurrentPerform(iterations: chunkCount) { chunkIdx in
+                let start = chunkIdx * chunkSize
+                let count = min(chunkSize, n - start)
+                var rows = [Float](repeating: 0, count: count * d)
+                EmbeddingCodec.decode(packed, into: &rows, offset: start * d, count: count * d)
+                rows.withUnsafeBufferPointer { m in
+                    vDSP_mmul(m.baseAddress!, 1, query, 1, outBox.ptr + start, 1,
                               vDSP_Length(count), 1, vDSP_Length(d))
                 }
             }
-            start += count
         }
         return scores
     }
@@ -64,6 +83,63 @@ public struct FrameSearch: Sendable {
     /// Best media for the query: each file appears once, at its best frame.
     public func search(_ query: [Float], limit: Int = 20, minScore: Float = 0,
                        filter: FrameSearchFilter = FrameSearchFilter(), momentMargin: Float = 0.02) -> [FrameHit] {
+        let n = embeddings.count, d = embeddings.dimension
+        precondition(query.count == d, "query dimension \(query.count) != \(d)")
+        guard n > 0 else { return [] }
+
+        // When filters narrow the candidate set, decode and multiply only matching frames.
+        if filter.requirePerson || filter.mediaIDs != nil {
+            var candIndices: [Int] = []
+            candIndices.reserveCapacity(min(n, 1024))
+            for i in 0..<n {
+                if filter.requirePerson && embeddings.people[i] == 0 { continue }
+                if let allowed = filter.mediaIDs, !allowed.contains(embeddings.mediaIDs[i]) { continue }
+                candIndices.append(i)
+            }
+            guard !candIndices.isEmpty else { return [] }
+            if candIndices.count * 2 < n {
+                var rows = [Float](repeating: 0, count: candIndices.count * d)
+                var singleRow = [Float](repeating: 0, count: d)
+                rows.withUnsafeMutableBufferPointer { dst in
+                    for (k, frameIdx) in candIndices.enumerated() {
+                        EmbeddingCodec.decode(embeddings.packed, into: &singleRow, offset: frameIdx * d, count: d)
+                        singleRow.withUnsafeBufferPointer { src in
+                            dst.baseAddress!.advanced(by: k * d).update(from: src.baseAddress!, count: d)
+                        }
+                    }
+                }
+                var candScores = [Float](repeating: 0, count: candIndices.count)
+                rows.withUnsafeBufferPointer { m in
+                    candScores.withUnsafeMutableBufferPointer { out in
+                        vDSP_mmul(m.baseAddress!, 1, query, 1, out.baseAddress!, 1,
+                                  vDSP_Length(candIndices.count), 1, vDSP_Length(d))
+                    }
+                }
+                var best: [Int64: Int] = [:]        // media id -> candIndices position of its best frame
+                for (k, frameIdx) in candIndices.enumerated() where candScores[k] >= minScore {
+                    let media = embeddings.mediaIDs[frameIdx]
+                    if let j = best[media], candScores[j] >= candScores[k] { continue }
+                    best[media] = k
+                }
+                let top = best.values.sorted { candScores[$0] > candScores[$1] }.prefix(limit)
+                let topMedia = Set(top.map { embeddings.mediaIDs[candIndices[$0]] })
+                var moments: [Int64: [Double]] = [:]
+                for (k, frameIdx) in candIndices.enumerated() {
+                    let media = embeddings.mediaIDs[frameIdx]
+                    guard topMedia.contains(media), let t = embeddings.times[frameIdx], let b = best[media],
+                          candScores[k] >= candScores[b] - momentMargin else { continue }
+                    moments[media, default: []].append(t)
+                }
+                return top.map { k in
+                    let i = candIndices[k]
+                    let media = embeddings.mediaIDs[i]
+                    return FrameHit(mediaID: media, frameID: embeddings.frameIDs[i], score: candScores[k],
+                                    timeSec: embeddings.times[i], moments: (moments[media] ?? []).sorted(),
+                                    people: embeddings.people[i])
+                }
+            }
+        }
+
         let scores = scores(for: query)
         var best: [Int64: Int] = [:]           // media id → frame index of its best frame
         for i in 0..<scores.count where scores[i] >= minScore {

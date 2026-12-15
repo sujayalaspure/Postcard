@@ -27,6 +27,13 @@ public struct NamingState: Sendable, Hashable {
 
 @MainActor
 @Observable
+public final class PlaceSelectionBox {
+    public var isSelected: Bool
+    init(isSelected: Bool) { self.isSelected = isSelected }
+}
+
+@MainActor
+@Observable
 public final class AppModel {
     // MARK: Library handles
     public private(set) var store: LibraryStore?
@@ -41,10 +48,13 @@ public final class AppModel {
     public private(set) var libraryStatus: LibraryStatus?
     /// Located media in capture order (place + time), the raw material for trips.
     public private(set) var timeline: [TimelinePoint] = [] {
-        didSet { timedTimeline = TimedPoint.parse(timeline) }
+        didSet {
+            if !suppressTimelineParse { timedTimeline = TimedPoint.parse(timeline) }
+        }
     }
     /// `timeline` with capture times parsed once, for fast trip building.
     private var timedTimeline: [TimedPoint] = []
+    @ObservationIgnored private var suppressTimelineParse = false
 
     // MARK: UI state shared across features
     public var filter = PlaceFilter() {
@@ -61,6 +71,9 @@ public final class AppModel {
             if settings.visualSearchEnabled != oldValue.visualSearchEnabled, store != nil {
                 visualSearchSettingChanged(enabled: settings.visualSearchEnabled)
             }
+            if settings.autoPlaceCovers != oldValue.autoPlaceCovers, store != nil {
+                autoPlaceCoversSettingChanged(enabled: settings.autoPlaceCovers)
+            }
         }
     }
     /// Lets AI agents rename places through `tle mcp --allow-writes`. Stored on its own key so the
@@ -69,6 +82,8 @@ public final class AppModel {
     public var selectedPlaceID: Int64? {
         didSet {
             guard selectedPlaceID != oldValue else { return }
+            if let oldValue { placeSelectionBoxes[oldValue]?.isSelected = false }
+            if let selectedPlaceID { placeSelectionBoxes[selectedPlaceID]?.isSelected = true }
             let prevTrip = selectedTripID
             // Clicking a place highlights the trip it belongs to: if the trip picked in the
             // Trips panel doesn't contain this place, switch to the place's own trip.
@@ -80,6 +95,14 @@ public final class AppModel {
             }
             PerfLog.event("MODEL", "selectedPlaceID \(oldValue.map(String.init) ?? "nil") -> \(selectedPlaceID.map(String.init) ?? "nil") trip \(prevTrip ?? "nil") -> \(selectedTripID ?? "nil")")
         }
+    }
+    @ObservationIgnored private var placeSelectionBoxes: [Int64: PlaceSelectionBox] = [:]
+
+    public func selectionBox(for placeID: Int64) -> PlaceSelectionBox {
+        if let existing = placeSelectionBoxes[placeID] { return existing }
+        let box = PlaceSelectionBox(isSelected: selectedPlaceID == placeID)
+        placeSelectionBoxes[placeID] = box
+        return box
     }
     /// Trip chosen in the Trips panel (nil = all trips).
     public var selectedTripID: String?
@@ -123,18 +146,22 @@ public final class AppModel {
     public var mapZoomRequest: [Coordinate]?
     public private(set) var scanState: ScanState?
     public private(set) var namingState: NamingState?
+    public internal(set) var isPickingPlaceCovers = false
     /// Last user-facing error or notice (shown as an alert by the app shell).
     public var alertMessage: String?
 
     // MARK: Natural-language search (see VisualSearch.swift)
     /// Background indexing progress; nil when idle.
     public internal(set) var visualIndexState: VisualIndexState?
+    public internal(set) var isVisualIndexing = false
     public internal(set) var visualSearchStatus: VisualSearchStatus = .off
     /// Folder path → search-index progress (sidebar).
     public internal(set) var folderIndexCounts: [String: FolderIndexCount] = [:]
     /// The moment player sheet (a search result being played).
     public var momentPlayback: MomentPlayback?
     @ObservationIgnored var visualIndexTask: Task<Void, Never>?
+    @ObservationIgnored var autoCoverTask: Task<Void, Never>?
+    @ObservationIgnored var autoCoverPrompts: PlaceCoverPicker.Prompts?
     @ObservationIgnored var clipModel: ClipModel?
     @ObservationIgnored var clipModelTask: Task<ClipModel?, Never>?
     @ObservationIgnored var visualSearch: VisualSearchService?
@@ -171,19 +198,32 @@ public final class AppModel {
     /// Saved trip names, notes and covers (persisted in the library's settings table).
     private var tripNames: [TripName] = []
     /// Saved place notes and covers, and their match to current place ids.
-    private var savedPlaceAnnotations: [PlaceAnnotation] = []
-    private var placeAnnotationIndex: [Int64: Int] = [:]
+    var savedPlaceAnnotations: [PlaceAnnotation] = []
+    var placeAnnotationIndex: [Int64: Int] = [:]
     public private(set) var placeAnnotations: [Int64: PlaceAnnotation] = [:]
+    public private(set) var placeCoverPaths: [Int64: String] = [:]
+    public private(set) var placeNotesByID: [Int64: String] = [:]
 
     /// Trips for one calendar year, with saved names applied, independent of the sidebar filter
     /// (used by the year recap poster).
     public func trips(forYear year: Int) -> [Trip] {
         let prefix = String(format: "%04d-", year)
-        return assembleTrips { $0.month.hasPrefix(prefix) }
+        return Self.assembleTrips(timedTimeline: timedTimeline, places: places, tripNames: tripNames) {
+            $0.month.hasPrefix(prefix)
+        }
     }
 
     /// Detected trips (with saved names) merged with the trips the user created.
     private func assembleTrips(include: (PlaceSummary) -> Bool = { _ in true }) -> [Trip] {
+        Self.assembleTrips(timedTimeline: timedTimeline, places: places, tripNames: tripNames, include: include)
+    }
+
+    private nonisolated static func assembleTrips(
+        timedTimeline: [TimedPoint],
+        places: [PlaceSummary],
+        tripNames: [TripName],
+        include: (PlaceSummary) -> Bool = { _ in true }
+    ) -> [Trip] {
         var detected = TripBuilder.build(timeline: timedTimeline, places: places, include: include)
         TripNameMatcher.apply(tripNames, to: &detected)
         let manual = TripBuilder.manual(tripNames, timeline: timedTimeline, places: places, include: include)
@@ -220,7 +260,7 @@ public final class AppModel {
     public func search(_ query: String) -> [SearchResult] {
         PerfLog.measure("AppModel.search", slowMs: 12, detail: "len=\(query.count)") {
             SearchEngine.search(query, places: places, trips: allTrips(), folders: folderIndex,
-                                placeNotes: placeAnnotations.compactMapValues(\.note))
+                                placeNotes: placeNotesByID)
         }
     }
 
@@ -305,6 +345,7 @@ public final class AppModel {
             if let pid = env["TLE_SELECT_PLACE"].flatMap({ Int64($0) }) { self.selectedPlaceID = pid }
             observeDriveMounts()
             startVisualIndexIfEnabled()
+            startAutoPlaceCoversIfEnabled()
             PerfLog.event("MODEL", String(format: "load complete %.1fms places=%d trips=%d", PerfLog.elapsedMs(since: start), places.count, trips.count))
         } catch {
             alertMessage = "Could not open the library: \(error.localizedDescription)"
@@ -316,39 +357,136 @@ public final class AppModel {
         guard let queries else { return }
         PerfLog.measure("AppModel.reload", slowMs: 0, detail: "places=\(places.count) trips=\(trips.count)") {
             do {
-                // Reloads often find nothing new (app activation, naming progress): keep the old arrays
-                // so views watching them don't redraw.
                 let newPlaces = try queries.allPlaces()
-                if newPlaces != places { places = newPlaces }
                 let newTimeline = try queries.visitTimeline()
-                if newTimeline != timeline { timeline = newTimeline }
-                matchPlaceAnnotations()
-                folderIndexIsStale = true
-                refreshFilteredPlaces()
-                rebuildTrips()
-                libraryStatus = try queries.libraryStatus()
-                folders = libraryStatus?.folders ?? []
-                let years = Array(Set(places.compactMap { Int($0.month.prefix(4)) })).sorted()
-                if years != availableYears { availableYears = years }
-                if let id = selectedPlaceID, !places.contains(where: { $0.id == id }) { selectedPlaceID = nil }
-                Task { await refreshFolderIndexCounts() }
+                let newStatus = try queries.libraryStatus()
+                let parsed = newTimeline != timeline ? TimedPoint.parse(newTimeline) : timedTimeline
+                let filterSnapshot = filter
+                let tripNamesSnapshot = tripNames
+                let allTripsNew = (newPlaces != places || newTimeline != timeline)
+                    ? Self.assembleTrips(timedTimeline: parsed, places: newPlaces, tripNames: tripNamesSnapshot)
+                    : cachedAllTrips
+                let filteredTripsNew = filterSnapshot.isActive
+                    ? Self.assembleTrips(timedTimeline: parsed, places: newPlaces, tripNames: tripNamesSnapshot) {
+                        filterSnapshot.matches(month: $0.month)
+                    }
+                    : allTripsNew
+                applyReloadSnapshot(places: newPlaces, timeline: newTimeline, parsedTimeline: parsed,
+                                    status: newStatus, allTrips: allTripsNew, filteredTrips: filteredTripsNew)
             } catch {
                 alertMessage = "Could not read the library: \(error.localizedDescription)"
             }
         }
     }
 
+    /// Reads the database, parses timeline timestamps, and builds trips off the main actor.
+    public func reloadAsync() async {
+        guard let queries else { return }
+        let prevPlaces = places
+        let prevTimeline = timeline
+        let prevParsed = timedTimeline
+        let prevAllTrips = cachedAllTrips
+        let filterSnapshot = filter
+        let tripNamesSnapshot = tripNames
+
+        let snapshot = await Task.detached(priority: .userInitiated) { () -> Result<(places: [PlaceSummary], timeline: [TimelinePoint], parsed: [TimedPoint], status: LibraryStatus, allTrips: [Trip], filteredTrips: [Trip]), Error> in
+            Result {
+                let newPlaces = try queries.allPlaces()
+                let newTimeline = try queries.visitTimeline()
+                let newStatus = try queries.libraryStatus()
+                let timelineChanged = newTimeline != prevTimeline
+                let parsed = timelineChanged ? TimedPoint.parse(newTimeline) : prevParsed
+                let dataChanged = newPlaces != prevPlaces || timelineChanged
+                let allTripsNew = dataChanged
+                    ? Self.assembleTrips(timedTimeline: parsed, places: newPlaces, tripNames: tripNamesSnapshot)
+                    : prevAllTrips
+                let filteredTripsNew = filterSnapshot.isActive
+                    ? (dataChanged
+                        ? Self.assembleTrips(timedTimeline: parsed, places: newPlaces, tripNames: tripNamesSnapshot) {
+                            filterSnapshot.matches(month: $0.month)
+                        }
+                        : Self.assembleTrips(timedTimeline: parsed, places: newPlaces, tripNames: tripNamesSnapshot) {
+                            filterSnapshot.matches(month: $0.month)
+                        })
+                    : allTripsNew
+                return (newPlaces, newTimeline, parsed, newStatus, allTripsNew, filteredTripsNew)
+            }
+        }.value
+
+        switch snapshot {
+        case .success(let s):
+            applyReloadSnapshot(places: s.places, timeline: s.timeline, parsedTimeline: s.parsed,
+                                status: s.status, allTrips: s.allTrips, filteredTrips: s.filteredTrips)
+        case .failure(let error):
+            alertMessage = "Could not read the library: \(error.localizedDescription)"
+        }
+    }
+
+    private func applyReloadSnapshot(
+        places newPlaces: [PlaceSummary],
+        timeline newTimeline: [TimelinePoint],
+        parsedTimeline: [TimedPoint],
+        status newStatus: LibraryStatus,
+        allTrips allTripsNew: [Trip],
+        filteredTrips filteredTripsNew: [Trip]
+    ) {
+        if newPlaces != places { places = newPlaces }
+        if newTimeline != timeline {
+            suppressTimelineParse = true
+            timedTimeline = parsedTimeline
+            timeline = newTimeline
+            suppressTimelineParse = false
+        }
+        matchPlaceAnnotations()
+        folderIndexIsStale = true
+        refreshFilteredPlaces()
+        cachedAllTrips = allTripsNew
+        if filteredTripsNew != trips { trips = filteredTripsNew }
+        if let id = selectedTripID, !trips.contains(where: { $0.id == id }) { selectedTripID = nil }
+        libraryStatus = newStatus
+        folders = newStatus.folders
+        let years = Array(Set(places.compactMap { Int($0.month.prefix(4)) })).sorted()
+        if years != availableYears { availableYears = years }
+        if let id = selectedPlaceID, !places.contains(where: { $0.id == id }) { selectedPlaceID = nil }
+        Task { await refreshFolderIndexCounts() }
+    }
+
     /// Called when the app comes to the front: picks up changes other processes made while it was
     /// in the background (e.g. an AI agent renaming places through `tle mcp`).
     public func reloadAfterActivation() {
         guard let queries, !isScanning else { return }
-        // Read off the main actor (~40 ms) and only reload when something actually changed.
+        let prevPlaces = places
+        let prevTimeline = timeline
+        let prevStatus = libraryStatus
+        let prevParsed = timedTimeline
+        let prevAllTrips = cachedAllTrips
+        let filterSnapshot = filter
+        let tripNamesSnapshot = tripNames
+
         Task {
-            let fresh = await Task.detached(priority: .userInitiated) {
-                try? (queries.allPlaces(), queries.visitTimeline(), queries.libraryStatus())
+            let fresh = await Task.detached(priority: .userInitiated) { () -> (places: [PlaceSummary], timeline: [TimelinePoint], parsed: [TimedPoint], status: LibraryStatus, allTrips: [Trip], filteredTrips: [Trip])? in
+                guard let newPlaces = try? queries.allPlaces(),
+                      let newTimeline = try? queries.visitTimeline(),
+                      let newStatus = try? queries.libraryStatus() else { return nil }
+                guard newPlaces != prevPlaces || newTimeline != prevTimeline || newStatus != prevStatus else {
+                    return nil
+                }
+                let timelineChanged = newTimeline != prevTimeline
+                let parsed = timelineChanged ? TimedPoint.parse(newTimeline) : prevParsed
+                let dataChanged = newPlaces != prevPlaces || timelineChanged
+                let allTripsNew = dataChanged
+                    ? Self.assembleTrips(timedTimeline: parsed, places: newPlaces, tripNames: tripNamesSnapshot)
+                    : prevAllTrips
+                let filteredTripsNew = filterSnapshot.isActive
+                    ? Self.assembleTrips(timedTimeline: parsed, places: newPlaces, tripNames: tripNamesSnapshot) {
+                        filterSnapshot.matches(month: $0.month)
+                    }
+                    : allTripsNew
+                return (newPlaces, newTimeline, parsed, newStatus, allTripsNew, filteredTripsNew)
             }.value
             guard let fresh, !isScanning else { return }
-            if fresh.0 != places || fresh.1 != timeline || fresh.2 != libraryStatus { reload() }
+            applyReloadSnapshot(places: fresh.places, timeline: fresh.timeline, parsedTimeline: fresh.parsed,
+                                status: fresh.status, allTrips: fresh.allTrips, filteredTrips: fresh.filteredTrips)
         }
     }
 
@@ -371,6 +509,13 @@ public final class AppModel {
 
     public func yearSummary(year: Int) -> YearSummary? {
         try? queries?.yearSummary(year: year)
+    }
+
+    public func loadYearSummary(year: Int) async -> YearSummary? {
+        guard let queries else { return nil }
+        return await Task.detached(priority: .userInitiated) {
+            try? queries.yearSummary(year: year)
+        }.value
     }
 
     /// True when the file exists right now (its drive is mounted).
@@ -421,9 +566,10 @@ public final class AppModel {
     /// Scans the given folders (all library folders when nil). Offline folders are skipped.
     public func startScan(folders: [String]? = nil) {
         guard let service, !isScanning else { return }
-        // Stop naming and indexing before scanning: rebuildPlaces reassigns place row IDs, and
-        // indexing reads the same drives and media rows. Both resume after the scan.
+        // Stop naming, auto-covers and indexing before scanning: rebuildPlaces reassigns place
+        // row IDs, and indexing reads the same drives and media rows. All resume after the scan.
         stopNaming()
+        cancelAutoPlaceCovers()
         cancelVisualIndex()
         let handle: ScanHandle
         do { handle = try service.startScan(folders: folders, settings: settings.scan) } catch {
@@ -444,7 +590,7 @@ public final class AppModel {
                     lastRebuildAt = progress.filesDone
                     let service = self.service
                     await Task.detached { _ = try? service?.rebuildPlaces(settings: settingsSnapshot) }.value
-                    self.reload()
+                    await self.reloadAsync()
                 }
             }
             do {
@@ -462,11 +608,12 @@ public final class AppModel {
             }
             self?.scanState?.isRunning = false
             self?.scanHandle = nil
-            self?.reload()
-            while self?.namingTask != nil { try? await Task.sleep(for: .milliseconds(50)) }
+            await self?.reloadAsync()
+            if let namingTask = self?.namingTask { _ = await namingTask.value }
             self?.startNamingIfEnabled()
+            self?.startAutoPlaceCoversIfEnabled()
             // The cancelled indexer may still be winding down; start once it has.
-            while self?.visualIndexTask != nil { try? await Task.sleep(for: .milliseconds(200)) }
+            if let visualIndexTask = self?.visualIndexTask { _ = await visualIndexTask.value }
             self?.startVisualIndexIfEnabled()
         }
     }
@@ -506,15 +653,28 @@ public final class AppModel {
             await withTaskCancellationHandler {
                 for await (named, total) in updates {
                     self?.namingState = NamingState(isRunning: true, named: named, total: total)
-                    if named % 5 == 0 { self?.reload() }
+                    if named > 0 && named % 15 == 0 {
+                        await self?.reloadPlacesOnlyAsync()
+                    }
                 }
             } onCancel: {
                 naming.cancel()
             }
             self?.namingState = nil
             self?.namingTask = nil
-            self?.reload()
+            await self?.reloadPlacesOnlyAsync()
         }
+    }
+
+    /// Refreshes only `places` (and derived place annotations/filters) off the main actor, avoiding
+    /// re-querying the 20k+ row timeline or rebuilding all trips while background naming runs.
+    private func reloadPlacesOnlyAsync() async {
+        guard let queries else { return }
+        let newPlaces = await Task.detached(priority: .userInitiated) { try? queries.allPlaces() }.value
+        guard let newPlaces, newPlaces != places else { return }
+        places = newPlaces
+        matchPlaceAnnotations()
+        refreshFilteredPlaces()
     }
 
     public func stopNaming() {
@@ -614,12 +774,16 @@ public final class AppModel {
         updatePlaceAnnotation(place) { $0.note = trimmed.isEmpty ? nil : trimmed }
     }
 
-    /// Place cover photo (nil removes it).
+    /// Place cover photo (nil removes it and prevents auto-cover from re-picking this place).
     public func setPlaceCover(_ place: PlaceSummary, path: String?) {
-        updatePlaceAnnotation(place) { $0.coverPath = path }
+        updatePlaceAnnotation(place) {
+            $0.coverPath = path
+            $0.coverSource = path == nil ? .dismissed : .manual
+            $0.coverIsVisual = nil
+        }
     }
 
-    private func updatePlaceAnnotation(_ place: PlaceSummary, _ change: (inout PlaceAnnotation) -> Void) {
+    func updatePlaceAnnotation(_ place: PlaceSummary, _ change: (inout PlaceAnnotation) -> Void) {
         let existing = placeAnnotationIndex[place.id].flatMap { savedPlaceAnnotations.indices.contains($0) ? $0 : nil }
         var entry = existing.map { savedPlaceAnnotations[$0] }
             ?? PlaceAnnotation(clusterID: place.clusterID, month: place.month, latitude: place.latitude, longitude: place.longitude)
@@ -637,11 +801,15 @@ public final class AppModel {
         matchPlaceAnnotations()
     }
 
-    private func matchPlaceAnnotations() {
+    func matchPlaceAnnotations() {
         let matched = PlaceAnnotationMatcher.match(savedPlaceAnnotations, to: places)
         if matched != placeAnnotationIndex { placeAnnotationIndex = matched }
         let annotations = matched.compactMapValues { savedPlaceAnnotations.indices.contains($0) ? savedPlaceAnnotations[$0] : nil }
-        if annotations != placeAnnotations { placeAnnotations = annotations }
+        if annotations != placeAnnotations {
+            placeAnnotations = annotations
+            placeCoverPaths = annotations.compactMapValues(\.coverPath)
+            placeNotesByID = annotations.compactMapValues(\.note)
+        }
     }
 
     // MARK: Import / export
@@ -652,11 +820,16 @@ public final class AppModel {
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = "Travel Locations.json"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            try LibraryInterchange.exportLibrary(store: store, to: url)
-            alertMessage = "Exported the library to \(url.lastPathComponent)."
-        } catch {
-            alertMessage = "Export failed: \(error.localizedDescription)"
+        Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                Result { try LibraryInterchange.exportLibrary(store: store, to: url) }
+            }.value
+            switch result {
+            case .success:
+                self?.alertMessage = "Exported the library to \(url.lastPathComponent)."
+            case .failure(let error):
+                self?.alertMessage = "Export failed: \(error.localizedDescription)"
+            }
         }
     }
 
@@ -699,7 +872,7 @@ public final class AppModel {
 
     // MARK: Persistence
 
-    private func persist<T: Encodable>(_ value: T, key: String) {
+    func persist<T: Encodable>(_ value: T, key: String) {
         try? store?.setSetting(key, value)
     }
 }

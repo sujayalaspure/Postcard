@@ -18,30 +18,60 @@ public enum DJISRTParser {
     private static let oldRe = regex(#"GPS\s*\(\s*([+\-]?\d+\.\d+)\s*,\s*([+\-]?\d+\.\d+)"#)  // GPS(lon, lat, alt)
     private static let timeRe = regex(#"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})"#)
 
-    private static func captures(_ re: NSRegularExpression, _ text: String, group: Int) -> [String] {
-        let ns = text as NSString
-        return re.matches(in: text, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range(at: group)) }
-    }
-
     /// Parses SRT text (already truncated by the caller if desired).
     public static func parse(text: String) -> Result {
-        let captured = captures(timeRe, text, group: 1).first.flatMap { DateParsing.parse($0)?.local }
-        let lats = captures(latRe, text, group: 1)
-        let lons = captures(lonRe, text, group: 1)
-        for (la, lo) in zip(lats, lons) {
-            if let la = Double(la), let lo = Double(lo), let c = GPSValidator.validated(latitude: la, longitude: lo) {
-                return Result(coordinate: c, captured: captured)
-            }
-        }
         let ns = text as NSString
-        for m in oldRe.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-            // older firmware writes longitude first
-            if let lo = Double(ns.substring(with: m.range(at: 1))), let la = Double(ns.substring(with: m.range(at: 2))),
+        let fullRange = NSRange(location: 0, length: ns.length)
+
+        var captured: LocalDateTime?
+        if let tm = timeRe.firstMatch(in: text, range: fullRange) {
+            captured = DateParsing.parse(ns.substring(with: tm.range(at: 1)))?.local
+        }
+
+        // Collect latitude/longitude matches incrementally until the first valid pair is found.
+        var lats: [Double?] = []
+        var lons: [Double?] = []
+        var validCoord: Coordinate?
+        latRe.enumerateMatches(in: text, range: fullRange) { m, _, stop in
+            guard let m else { return }
+            lats.append(Double(ns.substring(with: m.range(at: 1))))
+            if lats.count <= lons.count,
+               let la = lats[lats.count - 1], let lo = lons[lats.count - 1],
                let c = GPSValidator.validated(latitude: la, longitude: lo) {
-                return Result(coordinate: c, captured: captured)
+                validCoord = c
+                stop.pointee = true
             }
         }
-        return Result(coordinate: nil, captured: captured)
+        if validCoord == nil && !lats.isEmpty {
+            lonRe.enumerateMatches(in: text, range: fullRange) { m, _, stop in
+                guard let m else { return }
+                let idx = lons.count
+                let lo = Double(ns.substring(with: m.range(at: 1)))
+                lons.append(lo)
+                if idx < lats.count, let la = lats[idx], let lo,
+                   let c = GPSValidator.validated(latitude: la, longitude: lo) {
+                    validCoord = c
+                    stop.pointee = true
+                }
+                if lons.count >= lats.count { stop.pointee = true }
+            }
+        }
+        if let validCoord {
+            return Result(coordinate: validCoord, captured: captured)
+        }
+
+        var oldCoord: Coordinate?
+        oldRe.enumerateMatches(in: text, range: fullRange) { m, _, stop in
+            guard let m else { return }
+            // older firmware writes longitude first
+            if let lo = Double(ns.substring(with: m.range(at: 1))),
+               let la = Double(ns.substring(with: m.range(at: 2))),
+               let c = GPSValidator.validated(latitude: la, longitude: lo) {
+                oldCoord = c
+                stop.pointee = true
+            }
+        }
+        return Result(coordinate: oldCoord, captured: captured)
     }
 
     /// Reads only the first 16 KB of the file. Never throws.

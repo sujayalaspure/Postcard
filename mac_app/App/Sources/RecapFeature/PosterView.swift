@@ -325,7 +325,7 @@ struct MosaicView: View {
             ForEach(0..<l.rows, id: \.self) { row in
                 HStack(spacing: gap) {
                     ForEach(0..<l.cols, id: \.self) { col in
-                        cell(images[row * l.cols + col]).frame(width: cw, height: ch)
+                        cell(images[row * l.cols + col], width: cw, height: ch).frame(width: cw, height: ch)
                     }
                 }
             }
@@ -334,18 +334,16 @@ struct MosaicView: View {
     }
 
     @ViewBuilder
-    private func cell(_ image: CGImage?) -> some View {
+    private func cell(_ image: CGImage?, width: CGFloat, height: CGFloat) -> some View {
         RoundedRectangle(cornerRadius: 10, style: .continuous)
             .fill(theme.track)
             .overlay {
                 if let image {
-                    GeometryReader { g in
-                        Image(decorative: image, scale: 1)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: g.size.width, height: g.size.height)
-                            .clipped()
-                    }
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: width, height: height)
+                        .clipped()
                 } else {
                     Image(systemName: "photo").font(.system(size: 18)).foregroundStyle(theme.secondary)
                 }

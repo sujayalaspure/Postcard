@@ -49,8 +49,19 @@ public struct VideoReader: MetadataReader {
             result.gpsSource = .metadata
         }
 
-        let sidecar = DJISRTParser.sidecarURL(forVideoAt: url)
-        let srt = sidecar.map { DJISRTParser.read(url: $0) }
+        let filenameDate = DateParsing.fromFilename(name)
+        var quicktimeDate: ParsedDate?
+        if let item = find(dateIDs), let s = try? await item.load(.stringValue), let p = DateParsing.parse(s) {
+            quicktimeDate = p
+        }
+
+        // Only probe/read the .SRT sidecar if QuickTime metadata lacked GPS or capture date.
+        let srt: DJISRTParser.Result?
+        if result.coordinate == nil || quicktimeDate == nil {
+            srt = DJISRTParser.sidecarURL(forVideoAt: url).map { DJISRTParser.read(url: $0) }
+        } else {
+            srt = nil
+        }
         if result.coordinate == nil, let c = srt?.coordinate {
             result.coordinate = c
             result.gpsSource = .srt
@@ -62,8 +73,7 @@ public struct VideoReader: MetadataReader {
             result.dateSource = source
         }
 
-        let filenameDate = DateParsing.fromFilename(name)
-        if let item = find(dateIDs), let s = try? await item.load(.stringValue), let p = DateParsing.parse(s) {
+        if let p = quicktimeDate {
             set(p.local, p.utcOffsetMinutes, .quicktimeCreation)
         } else if let t = srt?.captured {
             set(t, nil, .srt)

@@ -19,6 +19,13 @@ public final class LibraryQueries: LibraryQuerying, Sendable {
         var config = Configuration()
         config.readonly = true
         config.busyMode = .timeout(10)
+        config.prepareDatabase { db in
+            try db.execute(sql: """
+                PRAGMA cache_size = -32000;
+                PRAGMA temp_store = MEMORY;
+                PRAGMA mmap_size = 268435456;
+                """)
+        }
         do {
             pool = try DatabasePool(path: url.path, configuration: config)
             sideFileKeeper = nil
@@ -160,19 +167,33 @@ public final class LibraryQueries: LibraryQuerying, Sendable {
                 prev = (lat, lon)
                 if let c: String = r["country"], !c.isEmpty { countries.insert(c) }
             }
-            let counts = try Row.fetchOne(db, sql: """
-                SELECT COALESCE(SUM(kind = 'photo'), 0) AS ph, COALESCE(SUM(kind = 'video'), 0) AS vi,
+            let monthRows = try Row.fetchAll(db, sql: """
+                SELECT substr(captured_local, 1, 7) AS mo,
+                       COALESCE(SUM(kind = 'photo'), 0) AS ph,
+                       COALESCE(SUM(kind = 'video'), 0) AS vi,
                        COALESCE(SUM(lat IS NOT NULL AND lon IS NOT NULL), 0) AS loc
                 FROM media WHERE captured_local >= ? AND captured_local <= ?
-                """, arguments: [from, to])!
-            let busiest = try String.fetchOne(db, sql: """
-                SELECT substr(captured_local, 1, 7) AS mo FROM media
-                WHERE captured_local >= ? AND captured_local <= ? AND lat IS NOT NULL AND lon IS NOT NULL
-                GROUP BY mo ORDER BY COUNT(*) DESC, mo LIMIT 1
+                GROUP BY mo
                 """, arguments: [from, to])
+            var photoCount = 0, videoCount = 0, locatedCount = 0
+            var busiest: String?
+            var busiestLoc = 0
+            for r in monthRows {
+                let mo: String = r[0]
+                let ph: Int = r[1]
+                let vi: Int = r[2]
+                let loc: Int = r[3]
+                photoCount += ph
+                videoCount += vi
+                locatedCount += loc
+                if loc > 0 && (loc > busiestLoc || (loc == busiestLoc && (busiest == nil || mo < busiest!))) {
+                    busiestLoc = loc
+                    busiest = mo
+                }
+            }
             return YearSummary(year: year, placeCount: places.count, countries: countries.sorted(),
-                               kmTravelled: km, busiestMonth: busiest, photoCount: counts["ph"],
-                               videoCount: counts["vi"], locatedMediaCount: counts["loc"])
+                               kmTravelled: km, busiestMonth: busiest, photoCount: photoCount,
+                               videoCount: videoCount, locatedMediaCount: locatedCount)
         }
     }
 

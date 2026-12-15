@@ -45,6 +45,17 @@ private struct GeneralTab: View {
                 .pickerStyle(.segmented)
                 Toggle("Show route between places", isOn: $model.settings.showRoute)
             }
+            Section("Place Covers") {
+                Toggle("Automatically pick place covers", isOn: $model.settings.autoPlaceCovers)
+                Text("Chooses a representative photo for each place without a manual cover, using visual scores when indexed.")
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Button("Refresh Automatic Covers") { model.refreshAutoPlaceCovers() }
+                        .disabled(!model.settings.autoPlaceCovers || model.isScanning || model.isPickingPlaceCovers)
+                    Text("Re-picks auto-assigned covers while keeping covers you chose manually.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             Section("When selecting a place") {
                 Picker("Zoom", selection: $model.settings.zoomOnSelect) {
                     Text("Keep current zoom").tag(false)
@@ -101,16 +112,25 @@ private struct GeneralTab: View {
 
 private struct ScanningTab: View {
     @Environment(AppModel.self) private var model
+    @State private var radiusKm: Double = 10
+
     var body: some View {
         @Bindable var model = model
         Form {
             Section {
                 LabeledContent("Cluster radius") {
                     HStack {
-                        Slider(value: $model.settings.scan.clusterRadiusKm, in: 1...50, step: 1).frame(width: 160)
-                        Text("\(Int(model.settings.scan.clusterRadiusKm)) km").monospacedDigit().frame(width: 52, alignment: .trailing)
+                        Slider(value: $radiusKm, in: 1...50, step: 1) { editing in
+                            if !editing && radiusKm != model.settings.scan.clusterRadiusKm {
+                                model.settings.scan.clusterRadiusKm = radiusKm
+                            }
+                        }
+                        .frame(width: 160)
+                        Text("\(Int(radiusKm)) km").monospacedDigit().frame(width: 52, alignment: .trailing)
                     }
                 }
+                .onAppear { radiusKm = model.settings.scan.clusterRadiusKm }
+                .onChange(of: model.settings.scan.clusterRadiusKm) { _, new in radiusKm = new }
                 Text("Photos closer together than this are grouped into one place.")
                     .font(.caption).foregroundStyle(.secondary)
                 LabeledContent("GPS inference window") {
@@ -212,7 +232,12 @@ private struct SearchTab: View {
         }
         .formStyle(.grouped)
         .fixedSize(horizontal: false, vertical: true)
-        .task(id: model.visualIndexState?.done) { status = await model.visualIndexStatus() }
+        .task(id: statusRefreshKey) { status = await model.visualIndexStatus() }
+    }
+
+    private var statusRefreshKey: Int {
+        guard let done = model.visualIndexState?.done else { return -1 }
+        return done / 25
     }
 
     private var statusText: String {

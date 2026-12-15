@@ -12,7 +12,10 @@ public struct SearchPanel: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
     @State private var results: [SearchResult] = []
+    @State private var groupedSections: [(kind: SearchResult.Kind, items: [(index: Int, result: SearchResult, info: SearchRowInfo)])] = []
+    @State private var flatOrderedResults: [SearchResult] = []
     @State private var moments: [Moment] = []
+    @State private var momentRows: [[MomentRowItem]] = []
     @State private var momentQuery: MomentQuery?
     @State private var momentsLoading = false
     @State private var momentTask: Task<Void, Never>?
@@ -123,20 +126,17 @@ public struct SearchPanel: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
-                        ForEach(SearchResult.Kind.allCases, id: \.self) { kind in
-                            let items = indexed.filter { $0.result.kind == kind }
-                            if !items.isEmpty {
-                                sectionHeader(kind.rawValue.uppercased())
-                                ForEach(items, id: \.index) { item in
-                                    SearchResultRow(info: describe(item.result),
-                                                    isHighlighted: item.index == highlighted)
-                                        .onTapGesture { model.open(item.result) }
-                                        .onHover { hovering in
-                                            if hovering && !keyboardNavigating {
-                                                highlighted = item.index
-                                            }
+                        ForEach(groupedSections, id: \.kind) { section in
+                            sectionHeader(section.kind.rawValue.uppercased())
+                            ForEach(section.items, id: \.index) { item in
+                                SearchResultRow(info: item.info,
+                                                isHighlighted: item.index == highlighted)
+                                    .onTapGesture { model.open(item.result) }
+                                    .onHover { hovering in
+                                        if hovering && !keyboardNavigating {
+                                            highlighted = item.index
                                         }
-                                }
+                                    }
                             }
                         }
                         if !moments.isEmpty {
@@ -195,26 +195,39 @@ public struct SearchPanel: View {
         let moment: Moment
     }
 
-    private var momentRows: [[MomentRowItem]] {
+    private func rebuildMomentRows() {
+        let base = flatOrderedResults.count
         let items = moments.enumerated().map {
-            MomentRowItem(index: results.count + $0.offset, offset: $0.offset, moment: $0.element)
+            MomentRowItem(index: base + $0.offset, offset: $0.offset, moment: $0.element)
         }
-        return stride(from: 0, to: items.count, by: Self.gridColumns).map {
+        momentRows = stride(from: 0, to: items.count, by: Self.gridColumns).map {
             Array(items[$0..<min($0 + Self.gridColumns, items.count)])
         }
     }
 
     // MARK: Data
 
-    /// Results in display order (grouped by kind) with their flat index for keyboard navigation.
-    private var indexed: [(index: Int, result: SearchResult)] {
-        let ordered = SearchResult.Kind.allCases.flatMap { kind in results.filter { $0.kind == kind } }
-        return ordered.enumerated().map { ($0.offset, $0.element) }
-    }
-
     private func refresh() {
-        results = model.search(query)
+        let found = model.search(query)
+        results = found
+        var nextSections: [(kind: SearchResult.Kind, items: [(index: Int, result: SearchResult, info: SearchRowInfo)])] = []
+        var nextFlat: [SearchResult] = []
+        nextFlat.reserveCapacity(found.count)
+        for kind in SearchResult.Kind.allCases {
+            let ofKind = found.filter { $0.kind == kind }
+            guard !ofKind.isEmpty else { continue }
+            var items: [(index: Int, result: SearchResult, info: SearchRowInfo)] = []
+            items.reserveCapacity(ofKind.count)
+            for r in ofKind {
+                items.append((nextFlat.count, r, describe(r)))
+                nextFlat.append(r)
+            }
+            nextSections.append((kind, items))
+        }
+        groupedSections = nextSections
+        flatOrderedResults = nextFlat
         highlighted = 0
+        rebuildMomentRows()
         refreshMoments()
     }
 
@@ -224,7 +237,7 @@ public struct SearchPanel: View {
         momentTask?.cancel()
         let text = query
         guard model.visualSearchStatus.isReady, text.trimmingCharacters(in: .whitespaces).count >= 3 else {
-            moments = []; momentQuery = nil; momentsLoading = false
+            moments = []; momentRows = []; momentQuery = nil; momentsLoading = false
             return
         }
         momentsLoading = true
@@ -235,6 +248,7 @@ public struct SearchPanel: View {
             guard !Task.isCancelled, text == query else { return }
             moments = found.moments
             momentQuery = found.query
+            rebuildMomentRows()
             momentsLoading = false
         }
     }
@@ -327,12 +341,13 @@ public struct SearchPanel: View {
 
     private func openHighlighted() {
         guard model.momentPlayback == nil else { return }
-        if highlighted >= results.count {
-            model.play(moments, at: highlighted - results.count)
+        if highlighted >= flatOrderedResults.count {
+            let offset = highlighted - flatOrderedResults.count
+            if moments.indices.contains(offset) { model.play(moments, at: offset) }
             return
         }
-        guard let item = indexed.first(where: { $0.index == highlighted }) else { return }
-        model.open(item.result)
+        guard flatOrderedResults.indices.contains(highlighted) else { return }
+        model.open(flatOrderedResults[highlighted])
     }
 
     private func describe(_ result: SearchResult) -> SearchRowInfo {

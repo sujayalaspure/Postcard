@@ -21,9 +21,11 @@ public struct RecapPosterView: View {
         .onAppear { controller.chooseInitialYear(model: model) }
         .task(id: controller.year) { await controller.loadYear(model: model) }
         .task(id: controller.mapKey) {
-            // Debounce: a quick run of changes only renders the last one.
-            try? await Task.sleep(for: .milliseconds(350))
-            guard !Task.isCancelled else { return }
+            // Debounce subsequent option tweaks, but render immediately on initial load.
+            if controller.mapImage != nil {
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled else { return }
+            }
             await controller.renderMap()
         }
     }

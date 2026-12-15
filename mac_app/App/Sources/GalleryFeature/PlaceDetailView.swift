@@ -21,11 +21,16 @@ public struct PlaceDetailView: View {
     }
 
     @State private var items: [GalleryItem] = []
+    @State private var photoCount = 0
+    @State private var videoCount = 0
     @State private var offline: Set<String> = []
+    @State private var offlineTask: Task<Void, Never>?
     @State private var kindFilter: KindFilter = .all
     @State private var groupByDay = true
     @State private var sections: [DaySection] = []
     @State private var visible: [GalleryItem] = []
+    @State private var quickLookURLs: [URL] = []
+    @State private var placeTrips: [Trip] = []
     @State private var selection: String?
     @State private var previewURL: URL?
     @State private var width: CGFloat = 400
@@ -53,8 +58,7 @@ public struct PlaceDetailView: View {
         VStack(spacing: 0) {
             if let place {
                 PlaceHeader(place: place, offlineCount: offline.count,
-                            counts: loadedPlaceID == placeID
-                                ? (items.filter { !$0.isVideo }.count, items.filter(\.isVideo).count) : nil) {
+                            counts: loadedPlaceID == placeID ? (photoCount, videoCount) : nil) {
                     items.map(\.media.path)
                 }
                 Divider()
@@ -67,21 +71,22 @@ public struct PlaceDetailView: View {
         }
         .background(.regularMaterial)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .quickLookPreview($previewURL, in: visible.filter { !offline.contains($0.id) }.map(\.url))
+        .quickLookPreview($previewURL, in: quickLookURLs)
         .task(id: LoadKey(placeID: placeID, count: place?.mediaCount ?? 0)) { await load() }
         .onChange(of: kindFilter) { rebuild() }
         .onChange(of: groupByDay) { rebuild() }
+        .onChange(of: model.trips) { _, _ in refreshPlaceTrips() }
         .onChange(of: previewURL) {
             if let url = previewURL { selection = url.path }
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in
-            Task { await refreshOffline() }
+            scheduleRefreshOffline()
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)) { _ in
-            Task { await refreshOffline() }
+            scheduleRefreshOffline()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            Task { await refreshOffline() }
+            scheduleRefreshOffline()
         }
     }
 
@@ -123,7 +128,6 @@ public struct PlaceDetailView: View {
                                    systemImage: "photo.on.rectangle",
                                    description: Text(items.isEmpty ? "This place has no files yet." : "Try another filter."))
         } else {
-            let placeTrips = Array(model.allTrips().filter { $0.placeIDs.contains(placeID) }.reversed())
             ScrollViewReader { proxy in
                 ScrollView {
                     let columns = Array(repeating: GridItem(.fixed(cellSide), spacing: spacing), count: columnCount)
@@ -232,7 +236,7 @@ public struct PlaceDetailView: View {
         if loadedPlaceID != placeID {
             // Another place: drop the old grid right away instead of showing it until the new
             // items arrive.
-            items = []; visible = []; sections = []; offline = []
+            items = []; photoCount = 0; videoCount = 0; visible = []; quickLookURLs = []; sections = []; offline = []
             selection = nil
         }
         let loaded = await model.loadMedia(inPlace: placeID)
@@ -240,12 +244,25 @@ public struct PlaceDetailView: View {
             .filter { !$0.isHiddenFormat }
         guard !Task.isCancelled else { return }
         items = loaded
+        let videos = loaded.reduce(0) { $0 + ($1.isVideo ? 1 : 0) }
+        videoCount = videos
+        photoCount = loaded.count - videos
         loadedPlaceID = placeID
+        refreshPlaceTrips()
         if let selection, !loaded.contains(where: { $0.id == selection }) { self.selection = nil }
         rebuild()
         await refreshOffline()
         PerfLog.recordIfSlow("PlaceDetailView.load", since: start, slowMs: 0,
                              detail: "place=\(placeID) items=\(loaded.count) offline=\(offline.count)")
+    }
+
+    private func refreshPlaceTrips() {
+        placeTrips = Array(model.allTrips().filter { $0.placeIDs.contains(placeID) }.reversed())
+    }
+
+    private func scheduleRefreshOffline() {
+        offlineTask?.cancel()
+        offlineTask = Task { await refreshOffline() }
     }
 
     private func refreshOffline() async {
@@ -255,7 +272,15 @@ public struct PlaceDetailView: View {
                 Set(paths.filter { !FileManager.default.fileExists(atPath: $0) })
             }.value
         }
-        if missing != offline { offline = missing }
+        guard !Task.isCancelled else { return }
+        if missing != offline {
+            offline = missing
+            updateQuickLookURLs()
+        }
+    }
+
+    private func updateQuickLookURLs() {
+        quickLookURLs = visible.compactMap { offline.contains($0.id) ? nil : $0.url }
     }
 
     private func rebuild() {
@@ -267,6 +292,7 @@ public struct PlaceDetailView: View {
             }
         }
         visible = filtered
+        updateQuickLookURLs()
         guard groupByDay else {
             sections = [DaySection(id: "all", title: "", items: filtered)]
             return

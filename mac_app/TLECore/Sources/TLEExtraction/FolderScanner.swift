@@ -29,9 +29,13 @@ public enum FolderScanner {
     /// and overlapping roots / symlink loops are de-duplicated by resolved directory path.
     /// Checks `Task.isCancelled` once per directory and throws `CancellationError`.
     public static func scan(roots: [String]) throws -> FolderScanResult {
+        struct DirID: Hashable {
+            var dev: dev_t
+            var ino: ino_t
+        }
         var files: [MediaFile] = []
         var seenFiles = Set<String>()
-        var seenDirs = Set<String>()
+        var seenDirs = Set<DirID>()
         var skipped: [String: Int] = [:]
 
         for root in roots {
@@ -39,16 +43,48 @@ public enum FolderScanner {
             var stack = [rootPath]
             while let current = stack.popLast() {
                 try Task.checkCancellation()
-                guard let real = realPath(current), !seenDirs.contains(real) else { continue }
-                seenDirs.insert(real)
-                guard let names = try? FileManager.default.contentsOfDirectory(atPath: current) else { continue }
-                for name in names {
+                var dirStat = stat()
+                guard stat(current, &dirStat) == 0, (dirStat.st_mode & S_IFMT) == S_IFDIR else { continue }
+                guard seenDirs.insert(DirID(dev: dirStat.st_dev, ino: dirStat.st_ino)).inserted else { continue }
+                guard let dir = opendir(current) else { continue }
+                defer { closedir(dir) }
+
+                while let entry = readdir(dir) {
+                    let name = withUnsafePointer(to: &entry.pointee.d_name) { ptr in
+                        ptr.withMemoryRebound(to: CChar.self, capacity: 1024) { String(cString: $0) }
+                    }
                     if name.hasPrefix(".") || name.hasPrefix("~") { continue }
                     let path = current == "/" ? "/" + name : current + "/" + name
+                    let dtype = Int32(entry.pointee.d_type)
+
+                    if dtype == DT_DIR {
+                        let lower = name.lowercased()
+                        if !skippedDirectorySuffixes.contains(where: { lower.hasSuffix($0) }) {
+                            stack.append(path)
+                        }
+                        continue
+                    }
+
+                    if dtype == DT_REG {
+                        let ext = Self.lowercaseExtension(name)
+                        guard supportedExtensions.contains(ext), !sidecarExtensions.contains(ext) else {
+                            skipped[ext, default: 0] += 1
+                            continue
+                        }
+                        var st = stat()
+                        guard lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { continue }
+                        guard seenFiles.insert(path).inserted else { continue }
+                        let mtime = Double(st.st_mtimespec.tv_sec) + Double(st.st_mtimespec.tv_nsec) / 1e9
+                        files.append(MediaFile(path: path, size: Int64(st.st_size), mtime: mtime,
+                                               kind: photoExtensions.contains(ext) ? .photo : .video))
+                        continue
+                    }
+
+                    // Symlinks (`DT_LNK`) or filesystems that return `DT_UNKNOWN`: fall back to lstat/stat.
                     var st = stat()
                     guard lstat(path, &st) == 0 else { continue }
                     var mode = st.st_mode & S_IFMT
-                    if mode == S_IFLNK {          // symlinked files count, symlinked dirs don't
+                    if mode == S_IFLNK {
                         guard stat(path, &st) == 0 else { continue }
                         mode = st.st_mode & S_IFMT
                         if mode != S_IFREG { continue }
@@ -61,7 +97,7 @@ public enum FolderScanner {
                         continue
                     }
                     guard mode == S_IFREG else { continue }
-                    let ext = (name as NSString).pathExtension.lowercased()
+                    let ext = Self.lowercaseExtension(name)
                     guard supportedExtensions.contains(ext), !sidecarExtensions.contains(ext) else {
                         skipped[ext, default: 0] += 1
                         continue
@@ -77,9 +113,10 @@ public enum FolderScanner {
         return FolderScanResult(files: files, skippedByExtension: skipped)
     }
 
-    private static func realPath(_ path: String) -> String? {
-        guard let p = realpath(path, nil) else { return nil }
-        defer { free(p) }
-        return String(cString: p)
+    @inline(__always)
+    private static func lowercaseExtension(_ name: String) -> String {
+        guard let dot = name.lastIndex(of: "."), dot != name.startIndex else { return "" }
+        let after = name.index(after: dot)
+        return after < name.endIndex ? name[after...].lowercased() : ""
     }
 }

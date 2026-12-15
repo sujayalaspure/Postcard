@@ -20,7 +20,7 @@ public struct TripsPanel: View {
 
     public var body: some View {
         let names = model.places.reduce(into: [Int64: String]()) { $0[$1.id] = $1.name }
-        let trips = visibleTrips(names: names)
+        let entries = visibleTrips(names: names)
         VStack(spacing: 0) {
             header(total: model.trips.count)
             Divider()
@@ -33,14 +33,15 @@ public struct TripsPanel: View {
                         : "Trips appear when photos at two or more places are taken within 36 hours of each other.")
                 )
                 .frame(maxHeight: .infinity)
-            } else if trips.isEmpty {
+            } else if entries.isEmpty {
                 ContentUnavailableView.search(text: search)
                     .frame(maxHeight: .infinity)
             } else {
                 List(selection: Binding(get: { model.selectedTripID },
                                         set: { id in model.focusTrip(model.trips.first { $0.id == id }) })) {
-                    ForEach(trips) { trip in
-                        row(trip, route: routeSummary(trip, names: names))
+                    ForEach(entries, id: \.trip.id) { entry in
+                        let trip = entry.trip
+                        row(trip, route: entry.route)
                             .tag(trip.id)
                             .contextMenu {
                                 Button("Rename…") { startEditing(trip) }
@@ -64,7 +65,7 @@ public struct TripsPanel: View {
                     }
                 }
                 .listStyle(.inset)
-                .animation(.ui(reduceMotion), value: trips.map(\.id))
+                .animation(.ui(reduceMotion), value: entries.count)
             }
         }
         .frame(minWidth: 300)
@@ -176,15 +177,21 @@ public struct TripsPanel: View {
 
     // MARK: Data
 
-    private func visibleTrips(names: [Int64: String]) -> [Trip] {
-        let all = Array(model.trips.reversed())     // newest first
+    private func visibleTrips(names: [Int64: String]) -> [(trip: Trip, route: String)] {
+        let all = model.trips.reversed()     // newest first
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !query.isEmpty else { return all }
-        return all.filter { trip in
-            if trip.name?.lowercased().contains(query) == true { return true }
-            if trip.dateRangeTitle.lowercased().contains(query) { return true }
-            if trip.note?.lowercased().contains(query) == true { return true }
-            return routeSummary(trip, names: names).lowercased().contains(query)
+        guard !query.isEmpty else {
+            return all.map { ($0, routeSummary($0, names: names)) }
+        }
+        return all.compactMap { trip in
+            let route = routeSummary(trip, names: names)
+            if trip.name?.lowercased().contains(query) == true
+                || trip.dateRangeTitle.lowercased().contains(query)
+                || trip.note?.lowercased().contains(query) == true
+                || route.lowercased().contains(query) {
+                return (trip, route)
+            }
+            return nil
         }
     }
 

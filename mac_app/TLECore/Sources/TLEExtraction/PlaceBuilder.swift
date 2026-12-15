@@ -22,18 +22,20 @@ public enum PlaceBuilder {
             var paths: [String] = []
             var first: LocalDateTime?
             var last: LocalDateTime?
+
+            mutating func append(path: String, coord: Coordinate, date: LocalDateTime) {
+                let la = coord.latitude * .pi / 180, lo = coord.longitude * .pi / 180
+                sum += SIMD3(cos(la) * cos(lo), cos(la) * sin(lo), sin(la))
+                paths.append(path)
+                if first == nil || date < first! { first = date }
+                if last == nil || date > last! { last = date }
+            }
         }
         var groups: [Key: Acc] = [:]
         for (i, item) in located.enumerated() {
             guard let date = item.record.metadata.captured else { continue }
             let key = Key(cluster: labels[i], month: date.monthKey)
-            var acc = groups[key] ?? Acc()
-            let la = item.coord.latitude * .pi / 180, lo = item.coord.longitude * .pi / 180
-            acc.sum += SIMD3(cos(la) * cos(lo), cos(la) * sin(lo), sin(la))
-            acc.paths.append(item.record.file.path)
-            if acc.first == nil || date < acc.first! { acc.first = date }
-            if acc.last == nil || date > acc.last! { acc.last = date }
-            groups[key] = acc
+            groups[key, default: Acc()].append(path: item.record.file.path, coord: item.coord, date: date)
         }
         return groups.keys.sorted { ($0.month, $0.cluster) < ($1.month, $1.cluster) }.map { key in
             let a = groups[key]!

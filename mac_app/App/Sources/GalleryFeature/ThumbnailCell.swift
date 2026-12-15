@@ -12,7 +12,11 @@ struct ThumbnailCell: View {
     @State private var failed = false
     @State private var hovering = false
 
-    private var pixels: Int { max(64, Int((side * 2).rounded(.up) / 16) * 16) }  // ~2x, bucketed for cache reuse
+    private static let pixelBuckets = [128, 192, 256, 384, 512]
+    private var pixels: Int {
+        let target = Int((side * 2).rounded(.up))
+        return Self.pixelBuckets.first { $0 >= target } ?? 512
+    }
 
     private struct LoadKey: Hashable { let path: String; let pixels: Int; let offline: Bool }
 

@@ -212,6 +212,7 @@ actor VisualSearchLoader {
     private var store: LibraryStore?
     private var service: VisualSearchService?
     private var loadedAt = Date.distantPast
+    private var loadedFingerprint: (count: Int, maxIndexedAt: String?)?
 
     init(files: ClipModelFiles, url: URL) { self.files = files; self.url = url }
 
@@ -220,8 +221,16 @@ actor VisualSearchLoader {
         self.model = model
         let store = try self.store ?? LibraryStore(url: url)
         self.store = store
-        if service == nil || Date().timeIntervalSince(loadedAt) > 60 {
+        if service == nil {
+            loadedFingerprint = try store.visualIndexFingerprint(model: files.modelID)
             service = try VisualSearchService(store: store, model: model)
+            loadedAt = Date()
+        } else if Date().timeIntervalSince(loadedAt) > 60 {
+            let fp = try store.visualIndexFingerprint(model: files.modelID)
+            if loadedFingerprint == nil || fp.count != loadedFingerprint!.count || fp.maxIndexedAt != loadedFingerprint!.maxIndexedAt {
+                service = try VisualSearchService(store: store, model: model)
+                loadedFingerprint = fp
+            }
             loadedAt = Date()
         }
         return (store, service!)

@@ -41,20 +41,55 @@ enum RecapPhotoPicker {
         candidates = Array(candidates.prefix(24))
 
         var lists: [Int64: [String]] = [:]
-        var picked: [String] = []
-        var used = Set<String>()
-        for fraction in [0.5, 0.2, 0.8, 0.35, 0.65] {
-            for id in candidates where picked.count < target {
-                if lists[id] == nil {
-                    lists[id] = await model.loadMedia(inPlace: id).filter { $0.kind == .photo }.map(\.path)
-                    if Task.isCancelled { return [] }
+        await withTaskGroup(of: (Int64, [String]).self) { group in
+            for id in candidates {
+                group.addTask {
+                    let paths = await model.loadMedia(inPlace: id).filter { $0.kind == .photo }.map(\.path)
+                    return (id, paths)
                 }
+            }
+            for await (id, paths) in group {
+                lists[id] = paths
+            }
+        }
+        if Task.isCancelled { return [] }
+
+        var sampleCandidates: [String] = []
+        var seenPaths = Set<String>()
+        for fraction in [0.5, 0.2, 0.8, 0.35, 0.65] {
+            for id in candidates {
                 let paths = lists[id] ?? []
                 guard !paths.isEmpty else { continue }
                 let start = Int(Double(paths.count - 1) * fraction)
                 for offset in 0..<min(paths.count, 8) {
                     let path = paths[(start + offset) % paths.count]
-                    if !used.contains(path), model.isAvailable(path: path) {
+                    if seenPaths.insert(path).inserted {
+                        sampleCandidates.append(path)
+                    }
+                }
+            }
+        }
+
+        let availableSet = await Task.detached(priority: .userInitiated) {
+            var ok = Set<String>()
+            for path in sampleCandidates where FileManager.default.fileExists(atPath: path) {
+                ok.insert(path)
+                if ok.count >= target * 3 { break }
+            }
+            return ok
+        }.value
+        if Task.isCancelled { return [] }
+
+        var picked: [String] = []
+        var used = Set<String>()
+        for fraction in [0.5, 0.2, 0.8, 0.35, 0.65] {
+            for id in candidates where picked.count < target {
+                let paths = lists[id] ?? []
+                guard !paths.isEmpty else { continue }
+                let start = Int(Double(paths.count - 1) * fraction)
+                for offset in 0..<min(paths.count, 8) {
+                    let path = paths[(start + offset) % paths.count]
+                    if !used.contains(path), availableSet.contains(path) {
                         picked.append(path)
                         used.insert(path)
                         break

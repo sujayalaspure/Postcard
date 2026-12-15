@@ -33,6 +33,9 @@ public final class LibraryStore: Sendable {
     public let url: URL
     let pool: DatabasePool
 
+    private static let jsonEncoder = JSONEncoder()
+    private static let jsonDecoder = JSONDecoder()
+
     /// Opens (creating and migrating if needed) the database at `url`. Missing parent
     /// directories are created.
     public init(url: URL) throws {
@@ -41,6 +44,16 @@ public final class LibraryStore: Sendable {
         var config = Configuration()
         config.foreignKeysEnabled = true
         config.busyMode = .timeout(10)
+        config.prepareDatabase { db in
+            if !db.configuration.readonly {
+                try db.execute(sql: "PRAGMA synchronous = NORMAL")
+            }
+            try db.execute(sql: """
+                PRAGMA cache_size = -64000;
+                PRAGMA temp_store = MEMORY;
+                PRAGMA mmap_size = 268435456;
+                """)
+        }
         let pool = try DatabasePool(path: url.path, configuration: config)
         try LibrarySchema.makeMigrator().migrate(pool)
         self.pool = pool
@@ -150,11 +163,11 @@ public final class LibraryStore: Sendable {
 
     public func setting<T: Decodable>(_ key: String, as type: T.Type = T.self) throws -> T? {
         guard let json = try settingJSON(key) else { return nil }
-        return try JSONDecoder().decode(T.self, from: Data(json.utf8))
+        return try Self.jsonDecoder.decode(T.self, from: Data(json.utf8))
     }
 
     public func setSetting<T: Encodable>(_ key: String, _ value: T) throws {
-        let data = try JSONEncoder().encode(value)
+        let data = try Self.jsonEncoder.encode(value)
         try setSettingJSON(key, String(decoding: data, as: UTF8.self))
     }
 
@@ -164,15 +177,31 @@ public final class LibraryStore: Sendable {
 
     // MARK: - Shared helpers
 
-    /// Recomputes media_count / first / last for every place from `media`, and deletes places that
-    /// no longer have any media.
+    /// Recomputes media_count / photo_count / video_count / first / last for every place from
+    /// `media` in a single grouped pass, and deletes places that no longer have any media.
     static func refreshPlaceStats(_ db: Database) throws {
         try db.execute(sql: """
-            UPDATE places SET
-              media_count    = (SELECT COUNT(*) FROM media m WHERE m.place_id = places.id),
-              first_captured = COALESCE((SELECT MIN(m.captured_local) FROM media m WHERE m.place_id = places.id), first_captured),
-              last_captured  = COALESCE((SELECT MAX(m.captured_local) FROM media m WHERE m.place_id = places.id), last_captured);
-            DELETE FROM places WHERE media_count = 0;
+            DELETE FROM places
+            WHERE NOT EXISTS (SELECT 1 FROM media m WHERE m.place_id = places.id);
+
+            UPDATE places
+            SET media_count    = s.total,
+                photo_count    = s.photos,
+                video_count    = s.videos,
+                first_captured = COALESCE(s.first_c, places.first_captured),
+                last_captured  = COALESCE(s.last_c, places.last_captured)
+            FROM (
+                SELECT place_id,
+                       COUNT(*) AS total,
+                       COALESCE(SUM(kind = 'photo'), 0) AS photos,
+                       COALESCE(SUM(kind = 'video'), 0) AS videos,
+                       MIN(captured_local) AS first_c,
+                       MAX(captured_local) AS last_c
+                FROM media
+                WHERE place_id IS NOT NULL
+                GROUP BY place_id
+            ) AS s
+            WHERE places.id = s.place_id;
             """)
     }
 }

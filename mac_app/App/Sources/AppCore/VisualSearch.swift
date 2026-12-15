@@ -196,7 +196,11 @@ extension AppModel {
     public func startVisualIndexIfEnabled() {
         guard settings.visualSearchEnabled, !isScanning, visualIndexTask == nil, let store else { return }
         visualIndexTask = Task { [weak self] in
-            defer { self?.visualIndexTask = nil; self?.visualIndexState = nil }
+            defer {
+                self?.visualIndexTask = nil
+                self?.visualIndexState = nil
+                self?.isVisualIndexing = false
+            }
             guard let self, let model = await self.loadClipModel() else { return }
             if self.visualSearch == nil { await self.refreshVisualSearch() }
 
@@ -206,6 +210,7 @@ extension AppModel {
                 ((try? indexer.pending()) ?? []).filter { FileManager.default.fileExists(atPath: $0.file.path) }.count
             }.value
             guard pending > 0, !Task.isCancelled else { return }
+            self.isVisualIndexing = true
             self.visualIndexState = VisualIndexState(done: 0, total: pending, frames: 0, failed: 0, filesPerSecond: 0)
 
             let (updates, continuation) = AsyncStream.makeStream(of: VisualIndexProgress.self, bufferingPolicy: .bufferingNewest(1))
@@ -216,14 +221,14 @@ extension AppModel {
             await withTaskCancellationHandler {
                 var lastRefresh = 0, lastCounts = 0
                 for await p in updates {
-                    if p.done - lastCounts >= 10 {        // sidebar folder progress
+                    if p.done - lastCounts >= 25 {        // sidebar folder progress
                         lastCounts = p.done
                         await self.refreshFolderIndexCounts()
                     }
                     // Offline files are skipped, so count them out of the total.
                     self.visualIndexState = VisualIndexState(done: p.done - p.offline, total: max(pending, p.done - p.offline),
                                                              frames: p.frames, failed: p.failed, filesPerSecond: p.filesPerSecond)
-                    if p.done - lastRefresh >= 400 {      // make new results searchable while indexing
+                    if p.done - lastRefresh >= 2_000 {    // periodically make new results searchable while indexing
                         lastRefresh = p.done
                         await self.refreshVisualSearch()
                     }
@@ -233,6 +238,7 @@ extension AppModel {
             }
             await self.refreshVisualSearch()
             await self.refreshFolderIndexCounts()
+            self.startAutoPlaceCoversIfEnabled()
         }
     }
 
@@ -244,7 +250,7 @@ extension AppModel {
     func visualSearchSettingChanged(enabled: Bool) {
         if enabled {
             startVisualIndexIfEnabled()
-            Task { await refreshVisualSearch() }
+            if visualIndexTask == nil { Task { await refreshVisualSearch() } }
         } else {
             cancelVisualIndex()
             visualSearch = nil
@@ -314,6 +320,7 @@ extension AppModel {
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(5))
                 self?.startVisualIndexIfEnabled()
+                self?.startAutoPlaceCoversIfEnabled()
             }
         }
     }

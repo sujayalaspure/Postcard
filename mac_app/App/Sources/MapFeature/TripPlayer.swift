@@ -90,7 +90,12 @@ final class TripPlayer {
     @ObservationIgnored private var arrived = false
     @ObservationIgnored private var placeNames: [Int64: String] = [:]
     @ObservationIgnored private var mediaCache: [Int64: [MediaSummary]] = [:]
-    @ObservationIgnored private var imageCache: [String: NSImage] = [:]
+    @ObservationIgnored private var pickedCache: [Int: [MediaSummary]] = [:]
+    @ObservationIgnored private var imageCache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 400
+        return c
+    }()
 
     private static let dwellSeconds = 2.5
     private static let settleDistance = 5_000.0
@@ -109,6 +114,7 @@ final class TripPlayer {
         placeNames = model.places.reduce(into: [:]) { result, place in
             if let name = place.name, !name.isEmpty { result[place.id] = name }
         }
+        pickedCache.removeAll(keepingCapacity: true)
         buildPath(trip)
         index = 0
         isPaused = false
@@ -218,12 +224,16 @@ final class TripPlayer {
         return f
     }()
 
-    func arrivalText(_ stop: PlaybackStop) -> String {
-        guard let t = LocalDateTime(isoString: stop.arrived) else { return stop.arrived }
+    private static let utcCalendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC") ?? .gmt
+        return calendar
+    }()
+
+    func arrivalText(_ stop: PlaybackStop) -> String {
+        guard let t = LocalDateTime(isoString: stop.arrived) else { return stop.arrived }
         let parts = DateComponents(year: t.year, month: t.month, day: t.day, hour: t.hour, minute: t.minute)
-        guard let date = calendar.date(from: parts) else { return stop.arrived }
+        guard let date = Self.utcCalendar.date(from: parts) else { return stop.arrived }
         return Self.dateFormatter.string(from: date)
     }
 
@@ -441,30 +451,35 @@ final class TripPlayer {
 
     /// All viewable photos and videos taken during the stop (chronological), else any from its places.
     private func pick(for stop: PlaybackStop) async -> [MediaSummary] {
+        if let cached = pickedCache[stop.id] { return cached }
         let start = ContinuousClock.now
         var all: [MediaSummary] = []
         for id in stop.placeIDs { all += await media(inPlace: id) }
         let from = String(stop.arrived.prefix(19)), to = String(stop.left.prefix(19))
         let inWindow = all.filter { item in
             guard let c = item.capturedAt else { return false }
-            let t = String(c.prefix(19))
+            let t = c.prefix(19)
             return t >= from && t <= to
         }
         let pool = inWindow.isEmpty ? all : inWindow
-        let hidden: Set<String> = ["insv", "insp"]
         let ordered = pool
-            .filter { !hidden.contains(URL(fileURLWithPath: $0.path).pathExtension.lowercased()) }
+            .filter { item in
+                let lower = item.path.lowercased()
+                return !lower.hasSuffix(".insv") && !lower.hasSuffix(".insp")
+            }
             .sorted { ($0.capturedAt ?? "") < ($1.capturedAt ?? "") }
         let available = await Task.detached(priority: .userInitiated) {
             ordered.filter { FileManager.default.fileExists(atPath: $0.path) }
         }.value
+        pickedCache[stop.id] = available
         PerfLog.recordIfSlow("TripPlayer.pick", since: start, slowMs: 0,
                              detail: "stop=\(stop.id) all=\(all.count) pool=\(pool.count) avail=\(available.count)")
         return available
     }
 
     func thumbnail(for item: MediaSummary) async -> NSImage? {
-        if let cached = imageCache[item.path] { return cached }
+        let key = item.path as NSString
+        if let cached = imageCache.object(forKey: key) { return cached }
         let start = ContinuousClock.now
         let request = QLThumbnailGenerator.Request(fileAt: URL(fileURLWithPath: item.path),
                                                    size: CGSize(width: 160, height: 160),
@@ -475,8 +490,7 @@ final class TripPlayer {
         }
         let cg = representation.cgImage
         let image = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-        if imageCache.count > 400 { imageCache.removeAll() }
-        imageCache[item.path] = image
+        imageCache.setObject(image, forKey: key)
         PerfLog.recordIfSlow("TripPlayer.thumbnail", since: start, slowMs: 80, detail: (item.path as NSString).lastPathComponent)
         return image
     }

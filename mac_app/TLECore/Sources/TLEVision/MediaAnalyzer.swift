@@ -16,18 +16,17 @@ public struct MediaAnalyzer: Sendable {
     }
 
     public func analyse(_ file: MediaFile) async throws -> [IndexedFrame] {
-        let sampled = try await sampler.frames(for: file)
-        var kept: [(SampledFrame, [Float])] = []
-        for frame in sampled {
+        var lastEmbedding: [Float]?
+        var out: [IndexedFrame] = []
+        try await sampler.streamFrames(for: file) { frame in
             try Task.checkCancellation()
             let v = try model.embed(image: frame.image)
-            if let last = kept.last?.1, EmbeddingCodec.dot(last, v) >= duplicateThreshold { continue }
-            kept.append((frame, v))
-        }
-        return try kept.map { frame, v in
+            if let last = lastEmbedding, EmbeddingCodec.dot(last, v) >= duplicateThreshold { return }
+            lastEmbedding = v
             let scene = try tagger.analyse(frame.image)
-            return IndexedFrame(timeSec: frame.timeSec, people: scene.people,
-                                embedding: EmbeddingCodec.encode(v), tags: scene.tags)
+            out.append(IndexedFrame(timeSec: frame.timeSec, people: scene.people,
+                                    embedding: EmbeddingCodec.encode(v), tags: scene.tags))
         }
+        return out
     }
 }
