@@ -4,6 +4,7 @@ import GalleryFeature
 import LibraryFeature
 import MapFeature
 import MomentsFeature
+import PostcardFeature
 import RecapFeature
 import SwiftUI
 
@@ -14,13 +15,20 @@ struct TravelLocationExtractorApp: App {
 
     var body: some Scene {
         Window("Travel Location Extractor", id: "main") {
-            ContentView()
-                .environment(model)
-                .frame(minWidth: 960, minHeight: 600)
-                .task { if model.store == nil { model.load() } }
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                    model.reloadAfterActivation()
+            Group {
+                switch model.settings.uiVersion {
+                case .v1:
+                    ContentView()
+                case .v2:
+                    PostcardRootView()
                 }
+            }
+            .environment(model)
+            .frame(minWidth: 960, minHeight: 600)
+            .task { if model.store == nil { model.load() } }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                model.reloadAfterActivation()
+            }
         }
         .commands { AppCommands(model: model) }
 

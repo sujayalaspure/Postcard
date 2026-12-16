@@ -27,6 +27,14 @@ private struct GeneralTab: View {
     var body: some View {
         @Bindable var model = model
         Form {
+            Section("App Interface") {
+                Picker("Interface", selection: $model.settings.uiVersion) {
+                    ForEach(UIVersion.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Text("Switch immediately between V1 (Classic Map) and V2 (Postcard). Both share the same library database.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section {
                 Toggle("Look up place names", isOn: $model.settings.geocodingEnabled)
                 Text("Place names are looked up with Apple's geocoder; coordinates are sent to Apple. Turn off to stay fully offline.")

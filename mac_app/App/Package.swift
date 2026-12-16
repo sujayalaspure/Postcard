@@ -8,6 +8,7 @@
 //   LibraryFeature           folders sidebar, scan progress, settings, import/export UI
 //   MomentsFeature           natural-language search results: thumbnails, moment player
 //   RecapFeature             year recap poster (render + export PNG/PDF)
+//   PostcardFeature          V2 Postcard workspace (library grid, detail, map, trips)
 //   TravelLocationExtractor  the executable: window, layout, menus
 //
 // Build a signed .app with ../Scripts/build_app.sh, or open this Package.swift in Xcode to run.
@@ -39,9 +40,24 @@ let package = Package(
         .target(name: "GalleryFeature", dependencies: ["AppCore", .product(name: "TLEModels", package: "TLECore")]),
         .target(name: "LibraryFeature", dependencies: ["AppCore", .product(name: "TLEModels", package: "TLECore"), .product(name: "TLELibrary", package: "TLECore")]),
         .target(name: "RecapFeature", dependencies: ["AppCore", .product(name: "TLEModels", package: "TLECore")]),
+        .target(
+            name: "PostcardFeature",
+            dependencies: [
+                "AppCore",
+                "LibraryFeature",
+                "MapFeature",
+                "GalleryFeature",
+                "RecapFeature",
+                "MomentsFeature",
+                .product(name: "TLEModels", package: "TLECore"),
+                .product(name: "TLELibrary", package: "TLECore"),
+                .product(name: "TLEStore", package: "TLECore"),
+                .product(name: "TLEVision", package: "TLECore"),
+            ]
+        ),
         .executableTarget(
             name: "TravelLocationExtractor",
-            dependencies: ["AppCore", "MapFeature", "GalleryFeature", "LibraryFeature", "RecapFeature", "MomentsFeature"]
+            dependencies: ["AppCore", "MapFeature", "GalleryFeature", "LibraryFeature", "RecapFeature", "MomentsFeature", "PostcardFeature"]
         ),
         .testTarget(name: "AppCoreTests", dependencies: ["AppCore", "MapFeature", .product(name: "TLEStore", package: "TLECore")]),
     ]

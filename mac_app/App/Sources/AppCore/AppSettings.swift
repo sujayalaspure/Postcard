@@ -1,6 +1,19 @@
 import Foundation
 import TLELibrary
 
+public enum UIVersion: String, Codable, Sendable, CaseIterable, Identifiable {
+    case v1
+    case v2
+
+    public var id: String { rawValue }
+    public var label: String {
+        switch self {
+        case .v1: "V1 (Classic Map)"
+        case .v2: "V2 (Postcard)"
+        }
+    }
+}
+
 public enum MarkerStyle: String, Codable, Sendable, CaseIterable, Identifiable {
     case pins      // MapKit markers sized by media count
     case dots      // small circles sized by media count (better with many places)
@@ -12,6 +25,7 @@ public enum MarkerStyle: String, Codable, Sendable, CaseIterable, Identifiable {
 /// Everything the user can configure. Persisted as JSON in the library's `settings` table
 /// (key `AppSettings.settingsKey`), so it travels with the library database.
 public struct AppSettings: Codable, Sendable, Hashable {
+    public var uiVersion: UIVersion = .v1
     public var scan = ScanSettings()
     public var geocodingEnabled = true
     public var markerStyle: MarkerStyle = .pins
@@ -33,7 +47,7 @@ public struct AppSettings: Codable, Sendable, Hashable {
     public static let settingsKey = "app_settings"
 
     private enum CodingKeys: String, CodingKey {
-        case scan, geocodingEnabled, markerStyle, showRoute, zoomOnSelect, selectionZoomKm, visualSearchEnabled, autoPlaceCovers
+        case uiVersion, scan, geocodingEnabled, markerStyle, showRoute, zoomOnSelect, selectionZoomKm, visualSearchEnabled, autoPlaceCovers
     }
 
     /// Tolerant decoding: settings saved by older versions (missing keys) keep their values and
@@ -41,6 +55,7 @@ public struct AppSettings: Codable, Sendable, Hashable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = AppSettings()
+        uiVersion = (try? c.decodeIfPresent(UIVersion.self, forKey: .uiVersion)) ?? d.uiVersion
         scan = (try? c.decodeIfPresent(ScanSettings.self, forKey: .scan)) ?? d.scan
         geocodingEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .geocodingEnabled)) ?? d.geocodingEnabled
         markerStyle = (try? c.decodeIfPresent(MarkerStyle.self, forKey: .markerStyle)) ?? d.markerStyle
