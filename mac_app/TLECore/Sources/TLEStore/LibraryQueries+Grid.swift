@@ -37,12 +37,12 @@ enum MediaGridQuery {
             break
         case .realOnly:
             clauses.append("""
-                ((m.location_overridden = 1 AND COALESCE(m.manual_lat, m.lat) IS NOT NULL AND COALESCE(m.manual_lon, m.lon) IS NOT NULL)
+                ((m.location_overridden = 1 AND m.manual_lat IS NOT NULL AND m.manual_lon IS NOT NULL)
                  OR (m.location_overridden = 0 AND m.lat IS NOT NULL AND m.lon IS NOT NULL AND (m.gps_source IS NULL OR m.gps_source != 'inferred')))
                 """)
         case .withInferred:
             clauses.append("""
-                ((m.location_overridden = 1 AND COALESCE(m.manual_lat, m.lat) IS NOT NULL AND COALESCE(m.manual_lon, m.lon) IS NOT NULL)
+                ((m.location_overridden = 1 AND m.manual_lat IS NOT NULL AND m.manual_lon IS NOT NULL)
                  OR (m.location_overridden = 0 AND m.lat IS NOT NULL AND m.lon IS NOT NULL))
                 """)
         }
@@ -100,9 +100,7 @@ enum MediaGridQuery {
         }
 
         let sql = """
-            SELECT m.id, m.path, m.kind, m.size, m.mtime, m.captured_local, m.duration_sec,
-                   m.gps_source, m.location_overridden, m.is_favorite, m.is_hidden,
-                   m.place_id, p.name AS place_name
+            SELECT \(gridColumns)
             FROM media m
             LEFT JOIN places p ON p.id = m.place_id
             \(whereSQL)
@@ -150,7 +148,13 @@ enum MediaGridQuery {
         return offsets
     }
 
-    private static func gridRow(from row: Row) -> MediaGridRow {
+    static let gridColumns = """
+        m.id, m.path, m.kind, m.size, m.mtime, m.captured_local, m.duration_sec,
+        m.gps_source, m.location_overridden, m.is_favorite, m.is_hidden,
+        m.place_id, p.name AS place_name
+        """
+
+    static func gridRow(from row: Row) -> MediaGridRow {
         let kindRaw: String = row["kind"]
         let gpsRaw: String? = row["gps_source"]
         return MediaGridRow(
@@ -257,7 +261,9 @@ extension LibraryStore {
             FROM frame_tags ft
             JOIN media_frames mf ON mf.id = ft.frame_id
             WHERE mf.media_id = ?
-              AND ft.label NOT IN (SELECT label FROM media_tags WHERE media_id = ? AND is_hidden = 1)
+              AND ft.label NOT IN (
+                  SELECT label FROM media_tags WHERE media_id = ? AND group_kind = 'picture' AND is_hidden = 1
+              )
             """, arguments: [mediaID, mediaID])
 
         var seen = Set<String>()
