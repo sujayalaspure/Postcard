@@ -55,16 +55,23 @@ public enum PostcardMediaFilter: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Route state for Screen 2 (Clip & Photo Detail) ready for Slice 3.
+/// Route state for Screen 2 (Clip & Photo Detail).
 public struct PostcardDetailRoute: Equatable, Sendable {
     public var mediaID: Int64
     public var contextIDs: [Int64]
     public var sourceTitle: String
+    public var matchedMoments: [Double]
 
-    public init(mediaID: Int64, contextIDs: [Int64], sourceTitle: String) {
+    public init(
+        mediaID: Int64,
+        contextIDs: [Int64],
+        sourceTitle: String,
+        matchedMoments: [Double] = []
+    ) {
         self.mediaID = mediaID
         self.contextIDs = contextIDs
         self.sourceTitle = sourceTitle
+        self.matchedMoments = matchedMoments
     }
 }
 
@@ -333,32 +340,31 @@ public struct PostcardRootView: View {
             .allowsHitTesting(detailRoute == nil)
 
             if let route = detailRoute {
-                detailPlaceholderPanel(route)
-                    .background(PostcardTheme.canvasBackground)
+                ClipDetailView(
+                    route: Binding(
+                        get: { detailRoute ?? route },
+                        set: { next in
+                            if detailRoute != nil {
+                                detailRoute = next
+                            }
+                        }
+                    ),
+                    onBack: {
+                        withAnimation(.ui(reduceMotion, 0.16)) {
+                            detailRoute = nil
+                        }
+                    },
+                    onShowOnMap: { detail in
+                        if model.showOnMap(detail: detail) {
+                            withAnimation(.ui(reduceMotion, 0.16)) {
+                                detailRoute = nil
+                                mode = .map
+                            }
+                        }
+                    }
+                )
+                .background(PostcardTheme.canvasBackground)
             }
-        }
-    }
-
-    private func detailPlaceholderPanel(_ route: PostcardDetailRoute) -> some View {
-        let index = route.contextIDs.firstIndex(of: route.mediaID).map { $0 + 1 }
-        let breadcrumb = index.map { "\(route.sourceTitle) · \($0) of \(route.contextIDs.count)" } ?? route.sourceTitle
-        return PostcardPlaceholderPanel(
-            icon: "photo.artframe",
-            accent: PostcardTheme.activePillFill,
-            title: "Clip & Photo Detail",
-            subtitle: "Inline player, matched-moment ticks, related strips, and inspector arrive in Slice 3.",
-            details: [
-                breadcrumb,
-                "Media ID #\(route.mediaID)"
-            ]
-        ) {
-            Button {
-                withAnimation(.ui(reduceMotion, 0.16)) { detailRoute = nil }
-            } label: {
-                Label("Back to \(route.sourceTitle)", systemImage: "chevron.left")
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(PostcardTheme.routeAccent)
         }
     }
 }
