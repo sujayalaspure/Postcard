@@ -288,27 +288,36 @@ extension LibraryStore {
             guard try Bool.fetchOne(db, sql: "SELECT 1 FROM media WHERE id = ?", arguments: [mediaID]) == true else {
                 return
             }
-            try db.execute(sql: """
-                DELETE FROM media_tags
-                WHERE media_id = ? AND group_kind = ? AND is_manual = 0 AND is_hidden = 0
-                """, arguments: [mediaID, groupKind.rawValue])
-
-            var seen = Set<String>()
-            let insertSt = try db.cachedStatement(sql: """
-                INSERT INTO media_tags (media_id, group_kind, label, is_manual, is_hidden)
-                VALUES (?, ?, ?, 0, 0)
-                ON CONFLICT(media_id, group_kind, label) DO NOTHING
-                """)
-            for raw in labels {
-                let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !clean.isEmpty, seen.insert(clean).inserted else { continue }
-                try insertSt.execute(arguments: [mediaID, groupKind.rawValue, clean])
-            }
+            try Self.replaceAutoTags(db, mediaID: mediaID, groupKind: groupKind, labels: labels)
             if groupKind == .sound {
                 try db.execute(sql: "UPDATE media SET audio_indexed_at = ? WHERE id = ?",
                                arguments: [Timestamps.iso(Date()), mediaID])
             }
             try Self.rebuildMediaFTS(db, mediaID: mediaID)
+        }
+    }
+
+    static func replaceAutoTags(
+        _ db: Database,
+        mediaID: Int64,
+        groupKind: MediaTagGroup,
+        labels: [String]
+    ) throws {
+        try db.execute(sql: """
+            DELETE FROM media_tags
+            WHERE media_id = ? AND group_kind = ? AND is_manual = 0 AND is_hidden = 0
+            """, arguments: [mediaID, groupKind.rawValue])
+
+        var seen = Set<String>()
+        let insertSt = try db.cachedStatement(sql: """
+            INSERT INTO media_tags (media_id, group_kind, label, is_manual, is_hidden)
+            VALUES (?, ?, ?, 0, 0)
+            ON CONFLICT(media_id, group_kind, label) DO NOTHING
+            """)
+        for raw in labels {
+            let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty, seen.insert(clean).inserted else { continue }
+            try insertSt.execute(arguments: [mediaID, groupKind.rawValue, clean])
         }
     }
 }

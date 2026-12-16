@@ -267,3 +267,91 @@ struct ModelTests {
         #expect(explicitS0.modelID == "mobileclip-s0")
     }
 }
+
+@Suite struct Slice4BCollageAndModelManagerTests {
+    @Test func collageTimestampsFormattingAndGridGeometry() throws {
+        #expect(MediaStoryCollage.formatTimestamp(4) == "0:04")
+        #expect(MediaStoryCollage.formatTimestamp(83) == "1:23")
+        #expect(MediaStoryCollage.formatTimestamp(3665) == "1:01:05")
+
+        let selected = MediaStoryCollage.selectTimestamps(from: (0..<20).map(Double.init), maxCount: 9)
+        #expect(selected.count == 9)
+        #expect(selected.first == 0 && selected.last == 19)
+
+        let frames4 = (0..<4).map { i in SampledFrame(timeSec: Double(i * 3), image: solid(0.2 * CGFloat(i), 0.5, 0.8, size: 200)) }
+        let grid2x2 = try MediaStoryCollage.renderGrid(frames: frames4, tileMaxDimension: 200)
+        #expect(grid2x2.width == 2 * 200 + 8)
+        #expect(grid2x2.height == 2 * 200 + 8)
+
+        let frames9 = (0..<9).map { i in SampledFrame(timeSec: Double(i * 2), image: solid(0.1 * CGFloat(i), 0.3, 0.7, size: 150)) }
+        let grid3x3 = try MediaStoryCollage.renderGrid(frames: frames9, tileMaxDimension: 160)
+        #expect(grid3x3.width == 3 * 160 + 16)
+        #expect(grid3x3.height == 3 * 160 + 16)
+    }
+
+    @Test func photoBuildCollageAndLocalModelManager() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tle-4b-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let photoURL = dir.appendingPathComponent("large.png")
+        let dest = CGImageDestinationCreateWithURL(photoURL as CFURL, "public.png" as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, solid(0.8, 0.2, 0.2, size: 1200), nil)
+        #expect(CGImageDestinationFinalize(dest))
+
+        let photoFile = MediaFile(path: photoURL.path, size: 100, mtime: 1000, kind: .photo)
+        let photoCollage = try await MediaStoryCollage(options: MediaStoryCollageOptions(photoMaxPixelSize: 320))
+            .buildCollage(for: photoFile)
+        #expect(max(photoCollage.width, photoCollage.height) == 320)
+
+        // VLMStoryResult parsing (JSON, fenced JSON, plain text).
+        let fenced = """
+        ```json
+        {"story": "Riding along the coastal road.", "actions": ["Riding", "riding"], "objects": ["Motorcycle", "Cliff"]}
+        ```
+        """
+        let parsed = VLMStoryResult.parse(jsonOrText: fenced)
+        #expect(parsed.story == "Riding along the coastal road.")
+        #expect(parsed.actions == ["riding"])
+        #expect(parsed.objects == ["motorcycle", "cliff"])
+        #expect(VLMStoryResult.parse(jsonOrText: "Plain text summary").story == "Plain text summary")
+
+        // PostcardModelManager status, disk bytes, and 4B -> 2B fallback.
+        let appSupportRoot = dir.appendingPathComponent("AppModels")
+        let clipDir = dir.appendingPathComponent("ClipModels")
+        let manager = PostcardModelManager(appSupportModelsRoot: appSupportRoot, clipModelsDirectory: clipDir)
+
+        #expect(manager.vlmStatus(variant: .qwen3VL4B).isInstalled == false)
+        #expect(manager.activeVLMVariant(preferred: .qwen3VL4B) == .qwen3VL4B)
+
+        let vlm2BDir = manager.vlmDirectory(for: .qwen3VL2B)
+        try FileManager.default.createDirectory(at: vlm2BDir, withIntermediateDirectories: true)
+        try Data(repeating: 0x42, count: 2048).write(to: vlm2BDir.appendingPathComponent("weights.safetensors"))
+
+        let whisperDir = manager.whisperDirectory()
+        try FileManager.default.createDirectory(at: whisperDir, withIntermediateDirectories: true)
+        try Data(repeating: 0x11, count: 1024).write(to: whisperDir.appendingPathComponent("model.mlmodelc"))
+
+        #expect(manager.activeVLMVariant(preferred: .qwen3VL4B) == .qwen3VL2B)
+        #expect(manager.vlmStatus(variant: .qwen3VL2B).isInstalled == true)
+        #expect(manager.vlmStatus(variant: .qwen3VL2B).diskBytes == 2048)
+        #expect(manager.whisperStatus().isInstalled == true)
+        #expect(manager.whisperStatus().diskBytes == 1024)
+        #expect(manager.allStatuses().count == 3)
+
+        // Unavailable adapters throw clean LocalAIModelError when packages are absent.
+        let vlmEngine = MLXVLMEngine(modelManager: manager)
+        do {
+            try await vlmEngine.load()
+            Issue.record("Expected LocalAIModelError.unavailable when MLXVLM is not linked")
+        } catch is LocalAIModelError {}
+        await vlmEngine.unload()
+
+        let whisper = WhisperKitTranscriber(modelManager: manager)
+        do {
+            try await whisper.load()
+            Issue.record("Expected LocalAIModelError.unavailable when WhisperKit is not linked")
+        } catch is LocalAIModelError {}
+        await whisper.unload()
+    }
+}
