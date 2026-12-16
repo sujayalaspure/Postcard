@@ -59,10 +59,32 @@ func seededStore() throws -> (LibraryStore, LibraryQueries, URL) {
     @Test func createsSchemaAndUserVersion() throws {
         let store = try LibraryStore(url: tempDBURL())
         #expect(try store.schemaVersion() == LibrarySchema.currentVersion)
-        let tables = try store.pool.read { try String.fetchAll($0, sql: "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'grdb_%'") }
-        #expect(Set(tables) == ["folders", "places", "media", "settings", "visual_index", "media_frames", "frame_tags"])
-        let cols = try store.pool.read { try String.fetchAll($0, sql: "SELECT name FROM pragma_table_info('places')") }
-        #expect(cols.contains("country"))
+        let tables = try store.pool.read {
+            try String.fetchAll($0, sql: """
+                SELECT name FROM sqlite_master
+                WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'grdb_%' AND name NOT LIKE 'media_fts_%'
+                """)
+        }
+        #expect(Set(tables) == [
+            "folders", "places", "media", "settings", "visual_index", "media_frames", "frame_tags",
+            "media_tags", "camera_offsets", "imported_routes", "media_fts"
+        ])
+        let placeCols = try store.pool.read { try String.fetchAll($0, sql: "SELECT name FROM pragma_table_info('places')") }
+        #expect(placeCols.contains("country"))
+        let mediaCols = try store.pool.read { try Set(String.fetchAll($0, sql: "SELECT name FROM pragma_table_info('media')")) }
+        for expected in [
+            "camera_model", "duration_sec", "is_favorite", "is_hidden",
+            "manual_lat", "manual_lon", "location_overridden",
+            "inferred_anchor_id", "inferred_delta_sec",
+            "story_text", "story_edited", "transcript_text", "ocr_text",
+            "vlm_model", "audio_indexed_at"
+        ] {
+            #expect(mediaCols.contains(expected), "Missing column \(expected)")
+        }
+        let indexes = try store.pool.read { try Set(String.fetchAll($0, sql: "SELECT name FROM sqlite_master WHERE type='index'")) }
+        #expect(indexes.contains("media_v2_timeline"))
+        #expect(indexes.contains("media_v2_camera"))
+        #expect(indexes.contains("media_v2_gps_filter"))
         let mode = try store.pool.read { try String.fetchOne($0, sql: "PRAGMA journal_mode") }
         #expect(mode == "wal")
         // reopening is idempotent
@@ -70,10 +92,88 @@ func seededStore() throws -> (LibraryStore, LibraryQueries, URL) {
         #expect(try again.schemaVersion() == LibrarySchema.currentVersion)
     }
 
+    @Test func v3ToV4MigrationPreservesRowsAndV1Queries() throws {
+        let url = tempDBURL()
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        // Seed a genuine v3 database before opening with v4 LibraryStore.
+        do {
+            var config = Configuration()
+            config.foreignKeysEnabled = true
+            let pool = try DatabasePool(path: url.path, configuration: config)
+            try LibrarySchema.makeMigrator().migrate(pool, upTo: "v3")
+            let v3Version = try pool.read { try Int.fetchOne($0, sql: "PRAGMA user_version") }
+            #expect(v3Version == 3)
+
+            try pool.write { db in
+                try db.execute(sql: """
+                    INSERT INTO folders (id, path, volume_name, added_at)
+                    VALUES (1, '/lib/goa', 'Travel SSD', '2025-05-03T10:00:00Z');
+
+                    INSERT INTO places (id, cluster_id, month, lat, lon, name, country, name_is_manual, media_count, photo_count, video_count, first_captured, last_captured)
+                    VALUES (10, 'cluster_15.30_73.90', '2025-05', 15.30, 73.90, 'Anjuna', 'India', 1, 2, 1, 1, '2025-05-03T10:00:00', '2025-05-03T11:00:00');
+
+                    INSERT INTO media (id, folder_id, path, kind, size, mtime, lat, lon, captured_at, captured_local, utc_offset_min, date_source, gps_source, place_id, extractor_version)
+                    VALUES
+                      (101, 1, '/lib/goa/sunset.jpg', 'photo', 1200, 1700000000.0, 15.30, 73.90, '2025-05-03T10:00:00+05:30', '2025-05-03T10:00:00', 330, 'exifOriginal', 'metadata', 10, 1),
+                      (102, 1, '/lib/goa/ride.mp4', 'video', 4500, 1700000100.0, 15.31, 73.91, '2025-05-03T11:00:00+05:30', '2025-05-03T11:00:00', 330, 'srt', 'srt', 10, 1),
+                      (103, 1, '/lib/goa/inferred.jpg', 'photo', 800, 1700000200.0, 15.305, 73.905, '2025-05-03T11:05:00+05:30', '2025-05-03T11:05:00', 330, 'exifOriginal', 'inferred', NULL, 1);
+
+                    INSERT INTO settings (key, value) VALUES ('radius', '10.5');
+
+                    INSERT INTO visual_index (media_id, size, mtime, model, indexer_version, frame_count, indexed_at)
+                    VALUES (101, 1200, 1700000000.0, 'mobileclip-s0', 1, 1, '2025-05-04T00:00:00Z');
+                    INSERT INTO media_frames (id, media_id, time_sec, people, embedding)
+                    VALUES (201, 101, NULL, 1, X'00000000');
+                    INSERT INTO frame_tags (frame_id, label, confidence)
+                    VALUES (201, 'beach', 0.88);
+                    """)
+            }
+        }
+
+        // Open with LibraryStore -> runs v4 migration.
+        let store = try LibraryStore(url: url)
+        #expect(try store.schemaVersion() == 4)
+        #expect(try store.setting("radius", as: Double.self) == 10.5)
+
+        // Check V2 column defaults on migrated rows.
+        try store.pool.read { db in
+            let row = try #require(try Row.fetchOne(db, sql: "SELECT * FROM media WHERE id = 101"))
+            #expect((row["is_favorite"] as Int64) == 0)
+            #expect((row["is_hidden"] as Int64) == 0)
+            #expect((row["location_overridden"] as Int64) == 0)
+            #expect((row["story_edited"] as Int64) == 0)
+            #expect(row["camera_model"] as String? == nil)
+            #expect(row["duration_sec"] as Double? == nil)
+        }
+
+        // Check V1 queries still pass.
+        let q = try store.makeQueries()
+        let places = try q.listPlaces(year: 2025, month: 5, nameContains: "Anjuna")
+        #expect(places.count == 1)
+        #expect(places[0].mediaCount == 2 && places[0].photoCount == 1 && places[0].videoCount == 1)
+
+        let searched = try q.searchMedia(MediaQuery())
+        #expect(searched.map(\.path) == ["/lib/goa/sunset.jpg", "/lib/goa/ride.mp4", "/lib/goa/inferred.jpg"])
+        #expect(try q.searchMedia(MediaQuery(gpsSource: .inferred)).map(\.path) == ["/lib/goa/inferred.jpg"])
+        #expect(try q.timeline(from: ldt(2025, 5, 1), to: ldt(2025, 5, 31)).count == 1)
+        #expect(try q.yearSummary(year: 2025).locatedMediaCount == 3)
+        #expect(try q.mediaDetail(path: "/lib/goa/sunset.jpg")?.place?.name == "Anjuna")
+        let status = try q.libraryStatus()
+        #expect(status.schemaVersion == 4 && status.totalMedia == 3 && status.placeCount == 1)
+        #expect(try store.visualIndexStatus(model: "mobileclip-s0").indexedMedia == 1)
+
+        // Check FTS5 populated for migrated v3 rows (by place_name, folder_path, and frame_tags).
+        #expect(try q.countMedia(filter: MediaGridFilter(query: "Anjuna")) == 2)
+        #expect(try q.countMedia(filter: MediaGridFilter(query: "beach")) == 1)
+        #expect(try q.countMedia(filter: MediaGridFilter(query: "goa")) == 3)
+    }
+
     @Test func schemaDocumentIsBundled() throws {
         let store = try LibraryStore(url: tempDBURL())
         let q = try store.makeQueries()
         #expect(q.schemaDocument().contains("captured_local"))
+        #expect(q.schemaDocument().contains("media_fts"))
     }
 }
 

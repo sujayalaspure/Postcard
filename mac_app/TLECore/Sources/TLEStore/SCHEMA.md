@@ -1,7 +1,7 @@
 # Travel Location Extractor: database schema
 
 File: `~/Library/Application Support/Travel Location Extractor/library.sqlite` (SQLite, WAL mode).
-Schema version: `PRAGMA user_version` (currently **3**). It changes only through numbered migrations.
+Schema version: `PRAGMA user_version` (currently **4**). It changes only through numbered migrations.
 Open it read-only; the app is the only writer. Column names are plain snake_case.
 
 Conventions:
@@ -66,6 +66,20 @@ One row per photo or video file with its extracted GPS and capture time (the per
 | gps_source | TEXT | where lat/lon came from, see below; NULL when no coordinates |
 | place_id | INTEGER | FK `places(id)`, NULL if the file is in no place; set NULL when the place goes away |
 | extractor_version | INTEGER | version of the extraction rules that produced the row |
+| camera_model | TEXT | camera make/model identifier, NULL if unknown |
+| duration_sec | REAL | video duration in seconds, NULL for photos or unknown |
+| is_favorite | INTEGER | 1 if favourited by the user, else 0 |
+| is_hidden | INTEGER | 1 if hidden from default library grid, else 0 |
+| manual_lat, manual_lon | REAL | user-overridden coordinates when `location_overridden = 1`, else NULL |
+| location_overridden | INTEGER | 1 if user manually moved or cleared the location, else 0 |
+| inferred_anchor_id | INTEGER | FK `media(id)` (`ON DELETE SET NULL`), the anchor item whose GPS was borrowed |
+| inferred_delta_sec | INTEGER | signed time delta in seconds from `inferred_anchor_id` |
+| story_text | TEXT | VLM-generated or user-edited scene description |
+| story_edited | INTEGER | 1 if `story_text` was edited by the user, else 0 |
+| transcript_text | TEXT | local speech transcript (WhisperKit), NULL if none |
+| ocr_text | TEXT | detected on-screen/sign text (Vision OCR), NULL if none |
+| vlm_model | TEXT | identifier of the VLM model that produced `story_text` |
+| audio_indexed_at | TEXT | UTC ISO 8601 when audio/speech indexing completed |
 
 `kind`: `photo`, `video`.
 
@@ -134,10 +148,64 @@ Scene labels from Vision's image classifier (about 1,300 labels such as `road`, 
 | label | TEXT | Vision label identifier, lowercase with underscores |
 | confidence | REAL | 0...1 |
 
+## Table `media_tags`
+
+Per-media V2 tags (user keywords, VLM actions, picture tags, and sound tags). Primary key `(media_id, group_kind, label)`.
+
+| column | type | meaning |
+| --- | --- | --- |
+| media_id | INTEGER | FK `media(id)`, deleted with the media row |
+| group_kind | TEXT | `keyword`, `action`, `picture`, or `sound` |
+| label | TEXT | tag text |
+| is_manual | INTEGER | 1 if added by the user, else 0 |
+| is_hidden | INTEGER | 1 if dismissed/hidden by the user, else 0 |
+
+## Table `camera_offsets`
+
+Signed per-camera clock drift adjustments applied before GPS inference and route ordering.
+
+| column | type | meaning |
+| --- | --- | --- |
+| camera_model | TEXT PK | camera model string matching `media.camera_model` |
+| offset_seconds | INTEGER | signed clock offset in seconds (default 0) |
+
+## Table `imported_routes`
+
+Imported GPX or Google Timeline tracks for overlay rendering and trip pairing.
+
+| column | type | meaning |
+| --- | --- | --- |
+| id | INTEGER PK | |
+| name | TEXT | route display name |
+| source_format | TEXT | e.g. `gpx`, `timeline_json` |
+| trip_id | TEXT | optional associated trip identifier |
+| started_at | TEXT | optional start timestamp |
+| ended_at | TEXT | optional end timestamp |
+| points_json | TEXT | JSON array of route coordinates/timestamps |
+
+## Virtual table `media_fts`
+
+FTS5 full-text index synced per `media` item across VLM story, transcript, OCR, visible tags, place name, and folder path.
+
+| column | type | meaning |
+| --- | --- | --- |
+| media_id | UNINDEXED | matches `media.id` (also stored as FTS5 `rowid`) |
+| story_text | TEXT | VLM or user-edited story text |
+| transcript_text | TEXT | speech transcript text |
+| ocr_text | TEXT | OCR text |
+| tags_text | TEXT | space-separated non-hidden tags |
+| place_name | TEXT | associated `places.name` |
+| folder_path | TEXT | parent directory path of `media.path` |
+
 ## Indexes
 
 `media(path)` unique, `media(folder_id)`, `media(place_id)`, `media(captured_local)`,
-`media(lat, lon)`, `places(cluster_id, month)` unique, `places(month)`, `places(first_captured)`, `media_frames(media_id)`, `frame_tags(label)`.
+`media(lat, lon)`, `media(place_id, captured_local, path)`, `media(place_id, kind)`,
+`media(captured_local, kind, lat, lon)`, `media(captured_local, path, place_id)` (partial),
+`media(is_hidden, captured_local DESC, id)`, `media(camera_model)`,
+`media(is_hidden, gps_source, location_overridden, captured_local DESC)`,
+`places(cluster_id, month)` unique, `places(month)`, `places(first_captured)`,
+`media_frames(media_id)`, `frame_tags(label)`, `visual_index(model, error)`.
 
 ## Example queries
 

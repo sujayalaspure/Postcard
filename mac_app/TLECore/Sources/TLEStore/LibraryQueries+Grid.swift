@@ -1,0 +1,282 @@
+// Paged media grid queries, year offsets, and FTS5 sync for Postcard V2.
+
+import Foundation
+import GRDB
+import TLEModels
+
+enum MediaGridQuery {
+    private static let tokenSeparators = CharacterSet.whitespacesAndNewlines
+        .union(.punctuationCharacters)
+        .union(.symbols)
+
+    static func ftsMatchExpression(for rawQuery: String) -> String? {
+        let tokens = rawQuery
+            .components(separatedBy: tokenSeparators)
+            .filter { !$0.isEmpty }
+        guard !tokens.isEmpty else { return nil }
+        return tokens
+            .map { "\"\($0.replacingOccurrences(of: "\"", with: "\"\""))\"*" }
+            .joined(separator: " ")
+    }
+
+    static func whereComponents(for filter: MediaGridFilter) -> (clauses: [String], args: [(any DatabaseValueConvertible)?]) {
+        var clauses: [String] = []
+        var args: [(any DatabaseValueConvertible)?] = []
+
+        if !filter.includeHidden {
+            clauses.append("m.is_hidden = 0")
+        }
+
+        if let kind = filter.kind.mediaKind {
+            clauses.append("m.kind = ?")
+            args.append(kind.rawValue)
+        }
+
+        switch filter.gpsFilter {
+        case .all:
+            break
+        case .realOnly:
+            clauses.append("""
+                ((m.location_overridden = 1 AND COALESCE(m.manual_lat, m.lat) IS NOT NULL AND COALESCE(m.manual_lon, m.lon) IS NOT NULL)
+                 OR (m.location_overridden = 0 AND m.lat IS NOT NULL AND m.lon IS NOT NULL AND (m.gps_source IS NULL OR m.gps_source != 'inferred')))
+                """)
+        case .withInferred:
+            clauses.append("""
+                ((m.location_overridden = 1 AND COALESCE(m.manual_lat, m.lat) IS NOT NULL AND COALESCE(m.manual_lon, m.lon) IS NOT NULL)
+                 OR (m.location_overridden = 0 AND m.lat IS NOT NULL AND m.lon IS NOT NULL))
+                """)
+        }
+
+        if let placeID = filter.placeID {
+            clauses.append("m.place_id = ?")
+            args.append(placeID)
+        }
+
+        if !filter.years.isEmpty {
+            let yearStrings = filter.years.sorted().map { String(format: "%04d", $0) }
+            let marks = Array(repeating: "?", count: yearStrings.count).joined(separator: ",")
+            clauses.append("m.captured_local IS NOT NULL AND substr(m.captured_local, 1, 4) IN (\(marks))")
+            for y in yearStrings { args.append(y) }
+        }
+
+        if !filter.months.isEmpty {
+            let monthStrings = filter.months.sorted().map { String(format: "%02d", $0) }
+            let marks = Array(repeating: "?", count: monthStrings.count).joined(separator: ",")
+            clauses.append("m.captured_local IS NOT NULL AND substr(m.captured_local, 6, 2) IN (\(marks))")
+            for m in monthStrings { args.append(m) }
+        }
+
+        if let rawQuery = filter.query?.trimmingCharacters(in: .whitespacesAndNewlines), !rawQuery.isEmpty {
+            if let matchExpr = ftsMatchExpression(for: rawQuery) {
+                clauses.append("m.id IN (SELECT media_id FROM media_fts WHERE media_fts MATCH ?)")
+                args.append(matchExpr)
+            } else {
+                clauses.append("1 = 0")
+            }
+        }
+
+        return (clauses, args)
+    }
+
+    static func fetchPage(
+        _ db: Database,
+        filter: MediaGridFilter,
+        sort: MediaGridSort,
+        limit: Int,
+        offset: Int
+    ) throws -> [MediaGridRow] {
+        let safeLimit = max(0, limit)
+        let safeOffset = max(0, offset)
+        guard safeLimit > 0 else { return [] }
+
+        let (clauses, args) = whereComponents(for: filter)
+        let whereSQL = clauses.isEmpty ? "" : " WHERE " + clauses.joined(separator: " AND ")
+        let orderSQL: String
+        switch sort {
+        case .newestFirst:
+            orderSQL = "ORDER BY m.captured_local IS NULL ASC, m.captured_local DESC, m.id DESC"
+        case .oldestFirst:
+            orderSQL = "ORDER BY m.captured_local IS NULL ASC, m.captured_local ASC, m.id ASC"
+        }
+
+        let sql = """
+            SELECT m.id, m.path, m.kind, m.size, m.mtime, m.captured_local, m.duration_sec,
+                   m.gps_source, m.location_overridden, m.is_favorite, m.is_hidden,
+                   m.place_id, p.name AS place_name
+            FROM media m
+            LEFT JOIN places p ON p.id = m.place_id
+            \(whereSQL)
+            \(orderSQL)
+            LIMIT ? OFFSET ?
+            """
+        var allArgs = args
+        allArgs.append(safeLimit)
+        allArgs.append(safeOffset)
+        return try Row.fetchAll(db, sql: sql, arguments: StatementArguments(allArgs)).map(gridRow(from:))
+    }
+
+    static func count(_ db: Database, filter: MediaGridFilter) throws -> Int {
+        let (clauses, args) = whereComponents(for: filter)
+        let whereSQL = clauses.isEmpty ? "" : " WHERE " + clauses.joined(separator: " AND ")
+        return try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM media m" + whereSQL,
+                                arguments: StatementArguments(args)) ?? 0
+    }
+
+    static func yearOffsets(_ db: Database, filter: MediaGridFilter, sort: MediaGridSort) throws -> [YearOffset] {
+        var (clauses, args) = whereComponents(for: filter)
+        clauses.append("m.captured_local IS NOT NULL")
+        clauses.append("length(m.captured_local) >= 4")
+        let whereSQL = " WHERE " + clauses.joined(separator: " AND ")
+        let dir = sort == .newestFirst ? "DESC" : "ASC"
+        let sql = """
+            SELECT CAST(substr(m.captured_local, 1, 4) AS INTEGER) AS yr, COUNT(*) AS cnt
+            FROM media m
+            \(whereSQL)
+            GROUP BY yr
+            HAVING yr > 0
+            ORDER BY yr \(dir)
+            """
+        let rows = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args))
+        var offsets: [YearOffset] = []
+        offsets.reserveCapacity(rows.count)
+        var runningIndex = 0
+        for row in rows {
+            let year: Int = row["yr"]
+            let count: Int = row["cnt"]
+            guard count > 0 else { continue }
+            offsets.append(YearOffset(year: year, firstIndex: runningIndex, count: count))
+            runningIndex += count
+        }
+        return offsets
+    }
+
+    private static func gridRow(from row: Row) -> MediaGridRow {
+        let kindRaw: String = row["kind"]
+        let gpsRaw: String? = row["gps_source"]
+        return MediaGridRow(
+            id: row["id"],
+            path: row["path"],
+            kind: MediaKind(rawValue: kindRaw) ?? .photo,
+            size: row["size"],
+            mtime: row["mtime"],
+            capturedLocal: row["captured_local"],
+            durationSec: row["duration_sec"],
+            gpsSource: gpsRaw.flatMap(GPSSource.init(rawValue:)),
+            locationOverridden: (row["location_overridden"] as Int64? ?? 0) != 0,
+            isFavorite: (row["is_favorite"] as Int64? ?? 0) != 0,
+            isHidden: (row["is_hidden"] as Int64? ?? 0) != 0,
+            placeID: row["place_id"],
+            placeName: row["place_name"]
+        )
+    }
+}
+
+extension LibraryQueries {
+    public func fetchMediaPage(
+        filter: MediaGridFilter = MediaGridFilter(),
+        sort: MediaGridSort = .newestFirst,
+        limit: Int = 200,
+        offset: Int = 0
+    ) throws -> [MediaGridRow] {
+        try readPool.read { db in
+            try MediaGridQuery.fetchPage(db, filter: filter, sort: sort, limit: limit, offset: offset)
+        }
+    }
+
+    public func countMedia(filter: MediaGridFilter = MediaGridFilter()) throws -> Int {
+        try readPool.read { db in
+            try MediaGridQuery.count(db, filter: filter)
+        }
+    }
+
+    public func yearOffsets(
+        filter: MediaGridFilter = MediaGridFilter(),
+        sort: MediaGridSort = .newestFirst
+    ) throws -> [YearOffset] {
+        try readPool.read { db in
+            try MediaGridQuery.yearOffsets(db, filter: filter, sort: sort)
+        }
+    }
+}
+
+extension LibraryStore {
+    public func fetchMediaPage(
+        filter: MediaGridFilter = MediaGridFilter(),
+        sort: MediaGridSort = .newestFirst,
+        limit: Int = 200,
+        offset: Int = 0
+    ) throws -> [MediaGridRow] {
+        try pool.read { db in
+            try MediaGridQuery.fetchPage(db, filter: filter, sort: sort, limit: limit, offset: offset)
+        }
+    }
+
+    public func countMedia(filter: MediaGridFilter = MediaGridFilter()) throws -> Int {
+        try pool.read { db in
+            try MediaGridQuery.count(db, filter: filter)
+        }
+    }
+
+    public func yearOffsets(
+        filter: MediaGridFilter = MediaGridFilter(),
+        sort: MediaGridSort = .newestFirst
+    ) throws -> [YearOffset] {
+        try pool.read { db in
+            try MediaGridQuery.yearOffsets(db, filter: filter, sort: sort)
+        }
+    }
+
+    /// Rebuilds the `media_fts` full-text row for `mediaID` from `media`, `places`,
+    /// `media_tags` (excluding hidden tags), and `frame_tags`.
+    public func rebuildMediaFTS(mediaID: Int64) throws {
+        try pool.write { db in
+            try Self.rebuildMediaFTS(db, mediaID: mediaID)
+        }
+    }
+
+    static func rebuildMediaFTS(_ db: Database, mediaID: Int64) throws {
+        try db.execute(sql: "DELETE FROM media_fts WHERE rowid = ?", arguments: [mediaID])
+        if db.changesCount == 0 {
+            try db.execute(sql: "DELETE FROM media_fts WHERE media_id = ?", arguments: [mediaID])
+        }
+
+        guard let row = try Row.fetchOne(db, sql: """
+            SELECT m.id, m.path, m.story_text, m.transcript_text, m.ocr_text, p.name AS place_name
+            FROM media m
+            LEFT JOIN places p ON p.id = m.place_id
+            WHERE m.id = ?
+            """, arguments: [mediaID]) else {
+            return
+        }
+
+        let mediaTags = try String.fetchAll(db, sql: """
+            SELECT label FROM media_tags WHERE media_id = ? AND is_hidden = 0
+            """, arguments: [mediaID])
+        let frameTags = try String.fetchAll(db, sql: """
+            SELECT DISTINCT ft.label
+            FROM frame_tags ft
+            JOIN media_frames mf ON mf.id = ft.frame_id
+            WHERE mf.media_id = ?
+              AND ft.label NOT IN (SELECT label FROM media_tags WHERE media_id = ? AND is_hidden = 1)
+            """, arguments: [mediaID, mediaID])
+
+        var seen = Set<String>()
+        var labels: [String] = []
+        for label in mediaTags + frameTags where seen.insert(label).inserted {
+            labels.append(label)
+        }
+
+        let path: String = row["path"]
+        let folderPath = (path as NSString).deletingLastPathComponent
+        let storyText: String = row["story_text"] ?? ""
+        let transcriptText: String = row["transcript_text"] ?? ""
+        let ocrText: String = row["ocr_text"] ?? ""
+        let placeName: String = row["place_name"] ?? ""
+        let tagsText = labels.joined(separator: " ")
+
+        try db.execute(sql: """
+            INSERT INTO media_fts (rowid, media_id, story_text, transcript_text, ocr_text, tags_text, place_name, folder_path)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, arguments: [mediaID, mediaID, storyText, transcriptText, ocrText, tagsText, placeName, folderPath])
+    }
+}

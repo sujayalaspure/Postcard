@@ -5,7 +5,7 @@ import GRDB
 /// is set to the migration number inside the same transaction.
 public enum LibrarySchema {
     /// The schema version produced by the latest migration.
-    public static let currentVersion = 3
+    public static let currentVersion = 4
 
     static func makeMigrator() -> DatabaseMigrator {
         var migrator = DatabaseMigrator()
@@ -130,6 +130,76 @@ public enum LibrarySchema {
 
                 PRAGMA user_version = 3;
                 """)
+        }
+
+        // v4: Postcard V2 additive columns, tags/offsets/routes tables, FTS5 index, and grid covering indexes.
+        migrator.registerMigration("v4") { db in
+            try db.execute(sql: """
+                ALTER TABLE media ADD COLUMN camera_model TEXT;
+                ALTER TABLE media ADD COLUMN duration_sec REAL;
+                ALTER TABLE media ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE media ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE media ADD COLUMN manual_lat REAL;
+                ALTER TABLE media ADD COLUMN manual_lon REAL;
+                ALTER TABLE media ADD COLUMN location_overridden INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE media ADD COLUMN inferred_anchor_id INTEGER REFERENCES media(id) ON DELETE SET NULL;
+                ALTER TABLE media ADD COLUMN inferred_delta_sec INTEGER;
+                ALTER TABLE media ADD COLUMN story_text TEXT;
+                ALTER TABLE media ADD COLUMN story_edited INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE media ADD COLUMN transcript_text TEXT;
+                ALTER TABLE media ADD COLUMN ocr_text TEXT;
+                ALTER TABLE media ADD COLUMN vlm_model TEXT;
+                ALTER TABLE media ADD COLUMN audio_indexed_at TEXT;
+
+                CREATE TABLE media_tags (
+                  media_id   INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+                  group_kind TEXT NOT NULL,
+                  label      TEXT NOT NULL,
+                  is_manual  INTEGER NOT NULL DEFAULT 0,
+                  is_hidden  INTEGER NOT NULL DEFAULT 0,
+                  PRIMARY KEY (media_id, group_kind, label)
+                );
+
+                CREATE TABLE camera_offsets (
+                  camera_model   TEXT PRIMARY KEY,
+                  offset_seconds INTEGER NOT NULL DEFAULT 0
+                );
+
+                CREATE TABLE imported_routes (
+                  id            INTEGER PRIMARY KEY,
+                  name          TEXT NOT NULL,
+                  source_format TEXT NOT NULL,
+                  trip_id       TEXT,
+                  started_at    TEXT,
+                  ended_at      TEXT,
+                  points_json   TEXT NOT NULL
+                );
+
+                CREATE VIRTUAL TABLE media_fts USING fts5(
+                  media_id UNINDEXED,
+                  story_text,
+                  transcript_text,
+                  ocr_text,
+                  tags_text,
+                  place_name,
+                  folder_path
+                );
+
+                CREATE TRIGGER media_fts_delete AFTER DELETE ON media BEGIN
+                  DELETE FROM media_fts WHERE rowid = old.id;
+                END;
+
+                CREATE INDEX IF NOT EXISTS media_v2_timeline ON media(is_hidden, captured_local DESC, id);
+                CREATE INDEX IF NOT EXISTS media_v2_camera ON media(camera_model);
+                CREATE INDEX IF NOT EXISTS media_v2_gps_filter ON media(is_hidden, gps_source, location_overridden, captured_local DESC);
+
+                PRAGMA user_version = 4;
+                """)
+
+            let existingIDs = try Int64.fetchAll(db, sql: "SELECT id FROM media")
+            for id in existingIDs {
+                try LibraryStore.rebuildMediaFTS(db, mediaID: id)
+            }
         }
         return migrator
     }
