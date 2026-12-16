@@ -11,9 +11,10 @@ public struct LibraryHomeView: View {
     public let searchQuery: String
     public let mediaKind: MediaKindFilter
     public let onOpenDetail: (_ mediaID: Int64, _ contextIDs: [Int64]) -> Void
+    public let onOpenDetailWithMoments: ((_ mediaID: Int64, _ contextIDs: [Int64], _ matchedMoments: [Double]) -> Void)?
 
     @State private var debouncedQuery = ""
-    @State private var sort: MediaGridSort = .newestFirst
+    @State private var sort: PostcardGridSort = .newestFirst
     @State private var groupByDay = false
     @State private var includeHidden = false
     @State private var gpsFilter: GPSLocationFilter = .all
@@ -21,6 +22,7 @@ public struct LibraryHomeView: View {
     @State private var showDateFilter = false
 
     @State private var metadata = PostcardGridMetadata.empty
+    @State private var hybridResult = PostcardHybridSearchResult.empty
     @State private var hasLoadedOnce = false
     @State private var reloadToken = 0
     @State private var mutationToken = 0
@@ -31,11 +33,13 @@ public struct LibraryHomeView: View {
     public init(
         searchQuery: String,
         mediaKind: MediaKindFilter,
-        onOpenDetail: @escaping (_ mediaID: Int64, _ contextIDs: [Int64]) -> Void
+        onOpenDetail: @escaping (_ mediaID: Int64, _ contextIDs: [Int64]) -> Void,
+        onOpenDetailWithMoments: ((_ mediaID: Int64, _ contextIDs: [Int64], _ matchedMoments: [Double]) -> Void)? = nil
     ) {
         self.searchQuery = searchQuery
         self.mediaKind = mediaKind
         self.onOpenDetail = onOpenDetail
+        self.onOpenDetailWithMoments = onOpenDetailWithMoments
     }
 
     private var activeFilter: MediaGridFilter {
@@ -50,10 +54,11 @@ public struct LibraryHomeView: View {
 
     private struct MetadataLoadKey: Equatable {
         let filter: MediaGridFilter
-        let sort: MediaGridSort
+        let sort: PostcardGridSort
         let totalMedia: Int
         let locatedMedia: Int
         let folderCount: Int
+        let isVisualSearchReady: Bool
         let mutationToken: Int
     }
 
@@ -64,6 +69,7 @@ public struct LibraryHomeView: View {
             totalMedia: model.libraryStatus?.totalMedia ?? 0,
             locatedMedia: model.libraryStatus?.locatedMedia ?? 0,
             folderCount: model.folders.count,
+            isVisualSearchReady: model.visualSearchStatus.isReady,
             mutationToken: mutationToken
         )
     }
@@ -79,26 +85,54 @@ public struct LibraryHomeView: View {
             let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty {
                 debouncedQuery = ""
+                hybridResult = .empty
+                if sort == .bestMatch {
+                    sort = .newestFirst
+                }
                 return
             }
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
+            let wasEmpty = debouncedQuery.isEmpty
             debouncedQuery = trimmed
+            if wasEmpty {
+                sort = .bestMatch
+            }
         }
         .task(id: metadataKey) {
-            let next = await model.loadGridMetadata(filter: activeFilter, sort: sort)
-            guard !Task.isCancelled else { return }
-            metadata = next
-            hasLoadedOnce = true
-            reloadToken &+= 1
-            if next.totalCount == 0 {
-                selectedMediaID = nil
-                activeYear = nil
-            } else if activeYear == nil {
-                activeYear = next.yearOffsets.first?.year
+            if debouncedQuery.isEmpty {
+                let next = await model.loadGridMetadata(filter: activeFilter, sort: sort.mediaGridSort)
+                guard !Task.isCancelled else { return }
+                hybridResult = .empty
+                metadata = next
+                hasLoadedOnce = true
+                reloadToken &+= 1
+                if next.totalCount == 0 {
+                    selectedMediaID = nil
+                    activeYear = nil
+                } else if activeYear == nil {
+                    activeYear = next.yearOffsets.first?.year
+                }
+            } else {
+                let result = await model.searchHybrid(query: debouncedQuery, filter: activeFilter, sort: sort)
+                guard !Task.isCancelled else { return }
+                hybridResult = result
+                let next = PostcardGridMetadata(totalCount: result.rows.count, yearOffsets: result.yearOffsets)
+                metadata = next
+                hasLoadedOnce = true
+                reloadToken &+= 1
+                if next.totalCount == 0 {
+                    selectedMediaID = nil
+                    activeYear = nil
+                } else {
+                    activeYear = next.yearOffsets.first?.year
+                }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .postcardLibraryDidMutate)) { _ in
+            mutationToken &+= 1
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .postcardGridShouldReload)) { _ in
             mutationToken &+= 1
         }
     }
@@ -112,8 +146,11 @@ public struct LibraryHomeView: View {
                     dateFilterButton
 
                     Picker("Sort", selection: $sort) {
-                        Text("Newest first").tag(MediaGridSort.newestFirst)
-                        Text("Oldest first").tag(MediaGridSort.oldestFirst)
+                        if !debouncedQuery.isEmpty {
+                            Text("Best match").tag(PostcardGridSort.bestMatch)
+                        }
+                        Text("Newest first").tag(PostcardGridSort.newestFirst)
+                        Text("Oldest first").tag(PostcardGridSort.oldestFirst)
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
@@ -126,6 +163,7 @@ public struct LibraryHomeView: View {
                     }
                     .toggleStyle(.button)
                     .controlSize(.small)
+                    .disabled(sort == .bestMatch)
                     .help("Group items into day sections")
 
                     Toggle(isOn: $includeHidden) {
@@ -251,16 +289,19 @@ public struct LibraryHomeView: View {
                 PostcardCollectionView(
                     model: model,
                     filter: activeFilter,
-                    sort: sort,
-                    groupByDay: groupByDay,
+                    sort: sort.mediaGridSort,
+                    groupByDay: groupByDay && sort != .bestMatch,
                     thumbnailSide: CGFloat(thumbnailSide),
                     totalCount: metadata.totalCount,
                     yearOffsets: metadata.yearOffsets,
                     reloadToken: reloadToken,
                     jumpRequest: jumpRequest,
+                    preloadedRows: debouncedQuery.isEmpty ? nil : hybridResult.rows,
+                    matchedMomentsByID: debouncedQuery.isEmpty ? [:] : hybridResult.matchedMomentsByID,
                     selectedMediaID: $selectedMediaID,
                     activeYear: $activeYear,
-                    onOpenDetail: onOpenDetail
+                    onOpenDetail: onOpenDetail,
+                    onOpenDetailWithMoments: onOpenDetailWithMoments
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 

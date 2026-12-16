@@ -206,6 +206,7 @@ private struct LibraryTab: View {
 private struct SearchTab: View {
     @Environment(AppModel.self) private var model
     @State private var status: VisualIndexStatus?
+    @State private var modelReport: V2ModelStorageReport?
 
     var body: some View {
         @Bindable var model = model
@@ -237,10 +238,94 @@ private struct SearchTab: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
+            Section("V2 Local Models & Storage") {
+                Picker("Story model (VLM)", selection: $model.settings.vlmVariant) {
+                    ForEach(PostcardVLMVariant.allCases) { variant in
+                        Text(variant.label).tag(variant)
+                    }
+                }
+                Text("Qwen3-VL-4B-Instruct-4bit is the default for V2 story generation; choose 2B for lower memory use on 18 GB Macs. "
+                     + "All weights run locally and unload when indexing finishes.")
+                    .font(.caption).foregroundStyle(.secondary)
+
+                if let report = modelReport {
+                    modelStorageRow(report.clipEntry, showReindex: true)
+                    modelStorageRow(report.vlmEntry, showReindex: false)
+                    modelStorageRow(report.whisperEntry, showReindex: false)
+                } else {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Inspecting local model storage…")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
         }
         .formStyle(.grouped)
         .fixedSize(horizontal: false, vertical: true)
         .task(id: statusRefreshKey) { status = await model.visualIndexStatus() }
+        .task(id: model.settings.vlmVariant) { modelReport = await model.inspectV2ModelStorage() }
+    }
+
+    private func modelStorageRow(_ entry: V2ModelStorageEntry, showReindex: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(entry.title)
+                    .font(.callout.weight(.medium))
+                Spacer()
+                if let bytes = entry.sizeBytes {
+                    Text(bytes.formatted(.byteCount(style: .file)))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Text(entry.statusText)
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .foregroundStyle(entry.isInstalled ? Color.green : Color.secondary)
+                    .background(
+                        (entry.isInstalled ? Color.green : Color.secondary).opacity(0.14),
+                        in: Capsule()
+                    )
+            }
+            Text(entry.subtitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Text(entry.directoryPath)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                Spacer()
+                if showReindex && model.settings.visualSearchEnabled {
+                    Button("Index") { model.startVisualIndexIfEnabled() }
+                        .controlSize(.mini)
+                        .disabled(model.isScanning || model.visualIndexState != nil)
+                }
+                Button("Open Folder") {
+                    openOrRevealModelDirectory(entry.directoryPath)
+                }
+                .controlSize(.mini)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func openOrRevealModelDirectory(_ path: String) {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: path) {
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+            return
+        }
+        let parent = (path as NSString).deletingLastPathComponent
+        if fm.fileExists(atPath: parent) {
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: parent)])
+        } else {
+            try? fm.createDirectory(atPath: path, withIntermediateDirectories: true)
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+        }
     }
 
     private var statusRefreshKey: Int {

@@ -85,6 +85,7 @@ public struct PostcardRootView: View {
     @State private var mediaFilter: PostcardMediaFilter = .all
     @State private var searchQuery = ""
     @State private var detailRoute: PostcardDetailRoute?
+    @State private var showDrivesPopover = false
     @FocusState private var isSearchFocused: Bool
 
     public init() {}
@@ -97,6 +98,8 @@ public struct PostcardRootView: View {
             Divider().overlay(PostcardTheme.hairlineBorder)
             workspaceBody
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, 0)
         }
         .background(PostcardTheme.canvasBackground)
         .dropDestination(for: URL.self) { urls, _ in
@@ -143,6 +146,75 @@ public struct PostcardRootView: View {
         }
     }
 
+    private var drivesAndIndexPill: some View {
+        Button {
+            showDrivesPopover.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                if model.isScanning || model.visualIndexState != nil || model.namingState?.isRunning == true {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else if model.scanState?.error != nil {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                } else if model.folders.isEmpty {
+                    Image(systemName: "folder.badge.plus")
+                        .font(.caption)
+                        .foregroundStyle(PostcardTheme.routeAccent)
+                } else {
+                    let hasOffline = model.folders.contains { !$0.isOnline }
+                    Circle()
+                        .fill(hasOffline ? PostcardTheme.inferredAccent : Color.green)
+                        .frame(width: 7, height: 7)
+                }
+
+                Text(drivesPillTitle)
+                    .font(.callout.weight(.medium))
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .foregroundStyle(PostcardTheme.primaryInk)
+            .background(PostcardTheme.secondarySurface, in: Capsule())
+            .overlay(Capsule().strokeBorder(PostcardTheme.hairlineBorder, lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("Drives, indexing progress, and camera clock offsets")
+        .popover(isPresented: $showDrivesPopover, arrowEdge: .bottom) {
+            DrivesIndexingPopover()
+                .environment(model)
+        }
+    }
+
+    private var drivesPillTitle: String {
+        if model.isScanning, let p = model.scanState?.progress {
+            if p.filesTotal > 0 && p.phase == .reading {
+                return "Scanning \(p.filesDone.formatted())/\(p.filesTotal.formatted())"
+            }
+            return "Scanning…"
+        }
+        if let idx = model.visualIndexState {
+            return "Indexing \(idx.done.formatted())/\(idx.total.formatted())"
+        }
+        if let naming = model.namingState, naming.isRunning {
+            return naming.total > 0 ? "Naming \(naming.named)/\(naming.total)" : "Naming…"
+        }
+        if model.scanState?.error != nil {
+            return "Scan error"
+        }
+        if model.folders.isEmpty {
+            return "Add Folder"
+        }
+        let offlineCount = model.folders.filter { !$0.isOnline }.count
+        if offlineCount > 0 {
+            return "\(offlineCount) offline"
+        }
+        return "Drives & Index"
+    }
+
     // MARK: - Top Bar
 
     private var topBar: some View {
@@ -168,7 +240,7 @@ public struct PostcardRootView: View {
             modeSwitcher
             mediaFilterSwitcher
 
-            ScanStatusView()
+            drivesAndIndexPill
 
             SettingsLink {
                 Image(systemName: "gearshape")
@@ -286,52 +358,26 @@ public struct PostcardRootView: View {
                 case .library:
                     LibraryHomeView(
                         searchQuery: searchQuery,
-                        mediaKind: mediaFilter.gridKindFilter
-                    ) { mediaID, contextIDs in
-                        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let source = trimmed.isEmpty ? "Library" : "Search"
+                        mediaKind: mediaFilter.gridKindFilter,
+                        onOpenDetail: { mediaID, contextIDs in
+                            openLibraryDetail(mediaID: mediaID, contextIDs: contextIDs, matchedMoments: [])
+                        },
+                        onOpenDetailWithMoments: { mediaID, contextIDs, matchedMoments in
+                            openLibraryDetail(mediaID: mediaID, contextIDs: contextIDs, matchedMoments: matchedMoments)
+                        }
+                    )
+                case .map, .trips:
+                    PostcardTripsView(
+                        mode: mode == .trips ? .trips : .map,
+                        mediaKind: mediaFilter.gridKindFilter,
+                        externalSearchQuery: searchQuery
+                    ) { mediaID, contextIDs, sourceTitle in
                         withAnimation(.ui(reduceMotion, 0.16)) {
                             detailRoute = PostcardDetailRoute(
                                 mediaID: mediaID,
                                 contextIDs: contextIDs,
-                                sourceTitle: source
+                                sourceTitle: sourceTitle
                             )
-                        }
-                    }
-                case .map:
-                    PostcardPlaceholderPanel(
-                        icon: "map",
-                        accent: PostcardTheme.routeAccent,
-                        title: "Postcard Map",
-                        subtitle: "High-FPS clustered map and synced media drawer arrive in Slice 5.",
-                        details: [
-                            "\(model.filteredPlaces.count.formatted()) places in current filter",
-                            "\(model.places.count.formatted()) total places"
-                        ]
-                    ) {
-                        HStack(spacing: 10) {
-                            Button("Year Stats") { model.showStats = true }
-                                .buttonStyle(.bordered)
-                            Button("Year Recap") { model.showRecapPoster = true }
-                                .buttonStyle(.bordered)
-                        }
-                    }
-                case .trips:
-                    PostcardPlaceholderPanel(
-                        icon: "point.topleft.down.to.point.bottomright.curvepath",
-                        accent: PostcardTheme.favoriteAccent,
-                        title: "Trips & Place Pages",
-                        subtitle: "Day-colored routes, trip playback, and cross-year Place Pages arrive in Slice 5.",
-                        details: [
-                            "\(model.trips.count.formatted()) trips loaded",
-                            "\(model.availableYears.count.formatted()) years in library"
-                        ]
-                    ) {
-                        HStack(spacing: 10) {
-                            Button("Year Stats") { model.showStats = true }
-                                .buttonStyle(.bordered)
-                            Button("Year Recap") { model.showRecapPoster = true }
-                                .buttonStyle(.bordered)
                         }
                     }
                 }
@@ -355,11 +401,20 @@ public struct PostcardRootView: View {
                         }
                     },
                     onShowOnMap: { detail in
-                        if model.showOnMap(detail: detail) {
-                            withAnimation(.ui(reduceMotion, 0.16)) {
-                                detailRoute = nil
-                                mode = .map
-                            }
+                        guard detail.effectiveCoordinate != nil || detail.placeID != nil else {
+                            _ = model.showOnMap(detail: detail)
+                            return
+                        }
+                        if let pid = detail.placeID, model.selectedPlaceID == pid {
+                            model.selectedPlaceID = nil
+                        }
+                        withAnimation(.ui(reduceMotion, 0.16)) {
+                            detailRoute = nil
+                            mode = .map
+                        }
+                        Task { @MainActor in
+                            await Task.yield()
+                            _ = model.showOnMap(detail: detail)
                         }
                     }
                 )
@@ -367,64 +422,21 @@ public struct PostcardRootView: View {
             }
         }
     }
-}
 
-private struct PostcardPlaceholderPanel<Actions: View>: View {
-    let icon: String
-    let accent: Color
-    let title: String
-    let subtitle: String
-    let details: [String]
-    @ViewBuilder let actions: () -> Actions
-
-    var body: some View {
-        VStack(spacing: 16) {
-            ZStack {
-                Circle()
-                    .fill(PostcardTheme.mutedPillFill)
-                    .frame(width: 68, height: 68)
-                Image(systemName: icon)
-                    .font(.system(size: 28, weight: .semibold))
-                    .foregroundStyle(accent)
-            }
-
-            VStack(spacing: 6) {
-                Text(title)
-                    .font(.title2.weight(.semibold))
-                    .foregroundStyle(PostcardTheme.primaryInk)
-                Text(subtitle)
-                    .font(.callout)
-                    .foregroundStyle(PostcardTheme.secondaryInk)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 460)
-            }
-
-            if !details.isEmpty {
-                HStack(spacing: 8) {
-                    ForEach(details, id: \.self) { badge in
-                        Text(badge)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(PostcardTheme.primaryInk)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(PostcardTheme.secondarySurface, in: Capsule())
-                            .overlay(Capsule().strokeBorder(PostcardTheme.hairlineBorder, lineWidth: 1))
-                    }
-                }
-            }
-
-            actions()
-                .padding(.top, 4)
+    private func openLibraryDetail(
+        mediaID: Int64,
+        contextIDs: [Int64],
+        matchedMoments: [Double]
+    ) {
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let source = trimmed.isEmpty ? "Library" : "Search"
+        withAnimation(.ui(reduceMotion, 0.16)) {
+            detailRoute = PostcardDetailRoute(
+                mediaID: mediaID,
+                contextIDs: contextIDs,
+                sourceTitle: source,
+                matchedMoments: matchedMoments
+            )
         }
-        .padding(32)
-        .frame(maxWidth: 580)
-        .background(PostcardTheme.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(PostcardTheme.hairlineBorder, lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.06), radius: 14, y: 6)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(24)
     }
 }

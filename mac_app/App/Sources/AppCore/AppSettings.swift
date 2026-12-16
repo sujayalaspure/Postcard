@@ -22,6 +22,27 @@ public enum MarkerStyle: String, Codable, Sendable, CaseIterable, Identifiable {
     public var label: String { self == .pins ? "Pins" : "Dots" }
 }
 
+public enum PostcardVLMVariant: String, Codable, Sendable, CaseIterable, Identifiable {
+    case qwen3VL4B = "mlx-community/Qwen3-VL-4B-Instruct-4bit"
+    case qwen3VL2B = "mlx-community/Qwen3-VL-2B-Instruct-4bit"
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .qwen3VL4B: "Qwen3-VL-4B-Instruct-4bit (Default)"
+        case .qwen3VL2B: "Qwen3-VL-2B-Instruct-4bit (Lightweight)"
+        }
+    }
+
+    public var shortName: String {
+        switch self {
+        case .qwen3VL4B: "Qwen3-VL-4B-Instruct-4bit"
+        case .qwen3VL2B: "Qwen3-VL-2B-Instruct-4bit"
+        }
+    }
+}
+
 /// Everything the user can configure. Persisted as JSON in the library's `settings` table
 /// (key `AppSettings.settingsKey`), so it travels with the library database.
 public struct AppSettings: Codable, Sendable, Hashable {
@@ -39,6 +60,8 @@ public struct AppSettings: Codable, Sendable, Hashable {
     public var visualSearchEnabled = true
     /// Automatically choose a representative cover photo for places without a manual cover.
     public var autoPlaceCovers = true
+    /// Local VLM model variant used for V2 story generation during background indexing.
+    public var vlmVariant: PostcardVLMVariant = .qwen3VL4B
 
     public static let selectionZoomRange: ClosedRange<Double> = 1...1000
 
@@ -47,7 +70,7 @@ public struct AppSettings: Codable, Sendable, Hashable {
     public static let settingsKey = "app_settings"
 
     private enum CodingKeys: String, CodingKey {
-        case uiVersion, scan, geocodingEnabled, markerStyle, showRoute, zoomOnSelect, selectionZoomKm, visualSearchEnabled, autoPlaceCovers
+        case uiVersion, scan, geocodingEnabled, markerStyle, showRoute, zoomOnSelect, selectionZoomKm, visualSearchEnabled, autoPlaceCovers, vlmVariant
     }
 
     /// Tolerant decoding: settings saved by older versions (missing keys) keep their values and
@@ -64,6 +87,7 @@ public struct AppSettings: Codable, Sendable, Hashable {
         selectionZoomKm = (try? c.decodeIfPresent(Double.self, forKey: .selectionZoomKm)) ?? d.selectionZoomKm
         visualSearchEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .visualSearchEnabled)) ?? d.visualSearchEnabled
         autoPlaceCovers = (try? c.decodeIfPresent(Bool.self, forKey: .autoPlaceCovers)) ?? d.autoPlaceCovers
+        vlmVariant = (try? c.decodeIfPresent(PostcardVLMVariant.self, forKey: .vlmVariant)) ?? d.vlmVariant
     }
 }
 

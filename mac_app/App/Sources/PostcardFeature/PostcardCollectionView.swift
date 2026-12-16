@@ -32,9 +32,12 @@ public struct PostcardCollectionView: NSViewRepresentable {
     public let yearOffsets: [YearOffset]
     public let reloadToken: Int
     public let jumpRequest: PostcardYearJumpRequest?
+    public let preloadedRows: [MediaGridRow]?
+    public let matchedMomentsByID: [Int64: [Double]]
     @Binding public var selectedMediaID: Int64?
     @Binding public var activeYear: Int?
     public let onOpenDetail: (_ mediaID: Int64, _ contextIDs: [Int64]) -> Void
+    public let onOpenDetailWithMoments: ((_ mediaID: Int64, _ contextIDs: [Int64], _ matchedMoments: [Double]) -> Void)?
 
     public init(
         model: AppModel,
@@ -46,9 +49,12 @@ public struct PostcardCollectionView: NSViewRepresentable {
         yearOffsets: [YearOffset],
         reloadToken: Int,
         jumpRequest: PostcardYearJumpRequest?,
+        preloadedRows: [MediaGridRow]? = nil,
+        matchedMomentsByID: [Int64: [Double]] = [:],
         selectedMediaID: Binding<Int64?>,
         activeYear: Binding<Int?>,
-        onOpenDetail: @escaping (_ mediaID: Int64, _ contextIDs: [Int64]) -> Void
+        onOpenDetail: @escaping (_ mediaID: Int64, _ contextIDs: [Int64]) -> Void,
+        onOpenDetailWithMoments: ((_ mediaID: Int64, _ contextIDs: [Int64], _ matchedMoments: [Double]) -> Void)? = nil
     ) {
         self.model = model
         self.filter = filter
@@ -59,9 +65,12 @@ public struct PostcardCollectionView: NSViewRepresentable {
         self.yearOffsets = yearOffsets
         self.reloadToken = reloadToken
         self.jumpRequest = jumpRequest
+        self.preloadedRows = preloadedRows
+        self.matchedMomentsByID = matchedMomentsByID
         self._selectedMediaID = selectedMediaID
         self._activeYear = activeYear
         self.onOpenDetail = onOpenDetail
+        self.onOpenDetailWithMoments = onOpenDetailWithMoments
     }
 
     public func makeCoordinator() -> Coordinator {
@@ -210,6 +219,8 @@ extension PostcardCollectionView {
             let filter: MediaGridFilter
             let sort: MediaGridSort
             let groupByDay: Bool
+            let preloadedRows: [MediaGridRow]?
+            let matchedMomentsByID: [Int64: [Double]]
         }
 
         init(parent: PostcardCollectionView) {
@@ -346,7 +357,9 @@ extension PostcardCollectionView {
             let nextKey = QueryKey(
                 filter: newParent.filter,
                 sort: newParent.sort,
-                groupByDay: newParent.groupByDay
+                groupByDay: newParent.groupByDay,
+                preloadedRows: newParent.preloadedRows,
+                matchedMomentsByID: newParent.matchedMomentsByID
             )
             let dataNeedsReset = nextKey != lastAppliedQueryKey
                 || newParent.reloadToken != lastAppliedReloadToken
@@ -400,7 +413,29 @@ extension PostcardCollectionView {
             collectionView?.reloadData()
             scrollView?.contentView.scroll(to: .zero)
 
-            if parent.totalCount > 0 {
+            if let preloaded = parent.preloadedRows {
+                flatTotalCount = preloaded.count
+                if parent.groupByDay {
+                    groupedRows = preloaded
+                    appendRowsToDaySections(preloaded, startingAtGlobalIndex: 0)
+                } else {
+                    for start in stride(from: 0, to: preloaded.count, by: pageSize) {
+                        let pageIdx = start / pageSize
+                        pages[pageIdx] = Array(preloaded[start..<min(start + pageSize, preloaded.count)])
+                        touchPageAccess(pageIdx)
+                    }
+                }
+                collectionView?.reloadData()
+                if !preloaded.isEmpty {
+                    checkAvailability(for: preloaded)
+                    refreshQuickLookItems()
+                    syncCollectionViewSelectionToParent()
+                    updateActiveYear(forGlobalIndex: 0)
+                } else {
+                    quickLookBridge.updateItems([], isOnline: { _ in false })
+                    updateActiveYear(forGlobalIndex: nil)
+                }
+            } else if parent.totalCount > 0 {
                 if parent.groupByDay {
                     loadNextGroupedPage()
                 } else {
@@ -460,7 +495,7 @@ extension PostcardCollectionView {
         }
 
         private func evictDistantPagesIfNeeded() {
-            guard pages.count > maxCachedPages else { return }
+            guard parent.preloadedRows == nil, pages.count > maxCachedPages else { return }
             let visiblePages: Set<Int>
             if let collectionView {
                 visiblePages = Set(collectionView.indexPathsForVisibleItems().map { $0.item / pageSize })
@@ -479,7 +514,8 @@ extension PostcardCollectionView {
         }
 
         private func ensurePageLoaded(_ pageIndex: Int) {
-            guard !parent.groupByDay,
+            guard parent.preloadedRows == nil,
+                  !parent.groupByDay,
                   pageIndex >= 0,
                   pageIndex * pageSize < flatTotalCount,
                   pages[pageIndex] == nil,
@@ -522,11 +558,13 @@ extension PostcardCollectionView {
                 }
                 let itemRow = row(at: indexPath)
                 let offline = itemRow.map { isOffline(path: $0.path) } ?? false
+                let momentSec = itemRow.flatMap { parent.matchedMomentsByID[$0.id]?.first }
                 cell.configure(
                     row: itemRow,
                     side: parent.thumbnailSide,
                     backingScale: backingScale,
-                    isOffline: offline
+                    isOffline: offline,
+                    matchedMomentSec: momentSec
                 )
                 if let itemRow, itemRow.id == parent.selectedMediaID {
                     collectionView.selectItems(at: [indexPath], scrollPosition: [])
@@ -537,7 +575,8 @@ extension PostcardCollectionView {
         // MARK: - Grouped-by-day Paging
 
         private func loadNextGroupedPage(upToGlobalIndex targetIndex: Int? = nil) {
-            guard parent.groupByDay,
+            guard parent.preloadedRows == nil,
+                  parent.groupByDay,
                   !isLoadingGroupedTail,
                   groupedRows.count < parent.totalCount else {
                 return
@@ -756,11 +795,13 @@ extension PostcardCollectionView {
                 guard let cell = collectionView.item(at: indexPath) as? PostcardGridCell else { continue }
                 let r = row(at: indexPath)
                 let offline = r.map { isOffline(path: $0.path) } ?? false
+                let momentSec = r.flatMap { parent.matchedMomentsByID[$0.id]?.first }
                 cell.configure(
                     row: r,
                     side: parent.thumbnailSide,
                     backingScale: backingScale,
-                    isOffline: offline
+                    isOffline: offline,
+                    matchedMomentSec: momentSec
                 )
             }
         }
@@ -917,10 +958,19 @@ extension PostcardCollectionView {
             guard let itemRow = row(at: indexPath) else { return }
             let contextIDs = contextIDs(around: indexPath, targetID: itemRow.id)
             parent.selectedMediaID = itemRow.id
-            parent.onOpenDetail(itemRow.id, contextIDs)
+            let moments = parent.matchedMomentsByID[itemRow.id] ?? []
+            if let onOpenDetailWithMoments = parent.onOpenDetailWithMoments {
+                onOpenDetailWithMoments(itemRow.id, contextIDs, moments)
+            } else {
+                parent.onOpenDetail(itemRow.id, contextIDs)
+            }
         }
 
         private func contextIDs(around indexPath: IndexPath, targetID: Int64) -> [Int64] {
+            if let preloaded = parent.preloadedRows {
+                let ids = preloaded.map(\.id)
+                return ids.contains(targetID) ? ids : [targetID]
+            }
             if parent.groupByDay {
                 let ids = groupedRows.map(\.id)
                 return ids.contains(targetID) ? ids : [targetID]
@@ -1199,11 +1249,13 @@ extension PostcardCollectionView {
             let itemRow = row(at: indexPath)
             let offline = itemRow.map { isOffline(path: $0.path) } ?? false
             let backingScale = collectionView.window?.backingScaleFactor ?? 2
+            let momentSec = itemRow.flatMap { parent.matchedMomentsByID[$0.id]?.first }
             cell.configure(
                 row: itemRow,
                 side: parent.thumbnailSide,
                 backingScale: backingScale,
-                isOffline: offline
+                isOffline: offline,
+                matchedMomentSec: momentSec
             )
 
             PerfLog.recordIfSlow(
@@ -1445,6 +1497,8 @@ final class PostcardGridCell: NSCollectionViewItem {
     private let imageLayer = CALayer()
     private let durationBadge = NSView()
     private let durationLabel = NSTextField(labelWithString: "")
+    private let momentBadge = NSView()
+    private let momentLabel = NSTextField(labelWithString: "")
     private let inferredBadge = NSView()
     private let favoriteBadge = NSView()
     private let hiddenBadge = NSView()
@@ -1477,6 +1531,7 @@ final class PostcardGridCell: NSCollectionViewItem {
 
         setupOfflineOverlay(in: root)
         setupDurationBadge(in: root)
+        setupMomentBadge(in: root)
         setupInferredBadge(in: root)
         setupFavoriteBadge(in: root)
         setupHiddenBadge(in: root)
@@ -1503,6 +1558,7 @@ final class PostcardGridCell: NSCollectionViewItem {
         imageLayer.contents = nil
         CATransaction.commit()
         durationBadge.isHidden = true
+        momentBadge.isHidden = true
         inferredBadge.isHidden = true
         favoriteBadge.isHidden = true
         hiddenBadge.isHidden = true
@@ -1511,7 +1567,13 @@ final class PostcardGridCell: NSCollectionViewItem {
         view.toolTip = nil
     }
 
-    func configure(row: MediaGridRow?, side: CGFloat, backingScale: CGFloat, isOffline: Bool) {
+    func configure(
+        row: MediaGridRow?,
+        side: CGFloat,
+        backingScale: CGFloat,
+        isOffline: Bool,
+        matchedMomentSec: Double? = nil
+    ) {
         loadTask?.cancel()
         loadTask = nil
 
@@ -1523,6 +1585,7 @@ final class PostcardGridCell: NSCollectionViewItem {
             imageLayer.contents = nil
             CATransaction.commit()
             durationBadge.isHidden = true
+            momentBadge.isHidden = true
             inferredBadge.isHidden = true
             favoriteBadge.isHidden = true
             hiddenBadge.isHidden = true
@@ -1534,7 +1597,7 @@ final class PostcardGridCell: NSCollectionViewItem {
 
         representedMediaID = row.id
         view.alphaValue = isOffline ? 0.85 : 1.0
-        view.toolTip = tooltipText(for: row, isOffline: isOffline)
+        view.toolTip = tooltipText(for: row, isOffline: isOffline, matchedMomentSec: matchedMomentSec)
 
         let showInferred = row.gpsSource == .inferred && !row.locationOverridden
         inferredBadge.isHidden = !showInferred
@@ -1544,8 +1607,16 @@ final class PostcardGridCell: NSCollectionViewItem {
         if row.kind == .video && !isOffline {
             durationLabel.stringValue = PostcardDayFormatter.durationString(row.durationSec) ?? "Video"
             durationBadge.isHidden = false
+            if let momentSec = matchedMomentSec,
+               let momentText = PostcardDayFormatter.durationString(momentSec) {
+                momentLabel.stringValue = momentText
+                momentBadge.isHidden = false
+            } else {
+                momentBadge.isHidden = true
+            }
         } else {
             durationBadge.isHidden = true
+            momentBadge.isHidden = true
         }
 
         if isOffline {
@@ -1614,7 +1685,7 @@ final class PostcardGridCell: NSCollectionViewItem {
         }
     }
 
-    private func tooltipText(for row: MediaGridRow, isOffline: Bool) -> String {
+    private func tooltipText(for row: MediaGridRow, isOffline: Bool, matchedMomentSec: Double?) -> String {
         var lines = [(row.path as NSString).lastPathComponent]
         if let captured = row.capturedLocal {
             lines.append("Captured \(captured.prefix(19).replacingOccurrences(of: "T", with: " "))")
@@ -1624,6 +1695,9 @@ final class PostcardGridCell: NSCollectionViewItem {
         }
         if row.gpsSource == .inferred && !row.locationOverridden {
             lines.append("Location inferred from nearby photos")
+        }
+        if let matchedMomentSec, let momentText = PostcardDayFormatter.durationString(matchedMomentSec) {
+            lines.append("Matched moment at \(momentText)")
         }
         lines.append(row.size.formatted(.byteCount(style: .file)))
         if isOffline {
@@ -1694,6 +1768,44 @@ final class PostcardGridCell: NSCollectionViewItem {
             durationLabel.leadingAnchor.constraint(equalTo: playIcon.trailingAnchor, constant: 3),
             durationLabel.trailingAnchor.constraint(equalTo: durationBadge.trailingAnchor, constant: -6),
             durationLabel.centerYAnchor.constraint(equalTo: durationBadge.centerYAnchor),
+        ])
+    }
+
+    private func setupMomentBadge(in root: NSView) {
+        momentBadge.wantsLayer = true
+        momentBadge.layer?.backgroundColor = PostcardPalette.nsSunsetOrange.withAlphaComponent(0.95).cgColor
+        momentBadge.layer?.cornerRadius = 9
+        momentBadge.layer?.borderColor = PostcardPalette.nsNight.withAlphaComponent(0.25).cgColor
+        momentBadge.layer?.borderWidth = 0.75
+        momentBadge.translatesAutoresizingMaskIntoConstraints = false
+        momentBadge.isHidden = true
+
+        let momentIcon = NSImageView(
+            image: NSImage(systemSymbolName: "clock.fill", accessibilityDescription: "Matched moment") ?? NSImage()
+        )
+        momentIcon.contentTintColor = PostcardPalette.nsNight
+        momentIcon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 8, weight: .bold)
+        momentIcon.translatesAutoresizingMaskIntoConstraints = false
+
+        momentLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .bold)
+        momentLabel.textColor = PostcardPalette.nsNight
+        momentLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        momentBadge.addSubview(momentIcon)
+        momentBadge.addSubview(momentLabel)
+        root.addSubview(momentBadge)
+
+        NSLayoutConstraint.activate([
+            momentBadge.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 6),
+            momentBadge.bottomAnchor.constraint(equalTo: durationBadge.topAnchor, constant: -4),
+            momentBadge.heightAnchor.constraint(equalToConstant: 18),
+
+            momentIcon.leadingAnchor.constraint(equalTo: momentBadge.leadingAnchor, constant: 6),
+            momentIcon.centerYAnchor.constraint(equalTo: momentBadge.centerYAnchor),
+
+            momentLabel.leadingAnchor.constraint(equalTo: momentIcon.trailingAnchor, constant: 3),
+            momentLabel.trailingAnchor.constraint(equalTo: momentBadge.trailingAnchor, constant: -6),
+            momentLabel.centerYAnchor.constraint(equalTo: momentBadge.centerYAnchor),
         ])
     }
 
