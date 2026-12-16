@@ -23,6 +23,7 @@ public struct LibraryHomeView: View {
     @State private var metadata = PostcardGridMetadata.empty
     @State private var hasLoadedOnce = false
     @State private var reloadToken = 0
+    @State private var mutationToken = 0
     @State private var selectedMediaID: Int64?
     @State private var activeYear: Int?
     @State private var jumpRequest: PostcardYearJumpRequest?
@@ -53,6 +54,7 @@ public struct LibraryHomeView: View {
         let totalMedia: Int
         let locatedMedia: Int
         let folderCount: Int
+        let mutationToken: Int
     }
 
     private var metadataKey: MetadataLoadKey {
@@ -61,7 +63,8 @@ public struct LibraryHomeView: View {
             sort: sort,
             totalMedia: model.libraryStatus?.totalMedia ?? 0,
             locatedMedia: model.libraryStatus?.locatedMedia ?? 0,
-            folderCount: model.folders.count
+            folderCount: model.folders.count,
+            mutationToken: mutationToken
         )
     }
 
@@ -94,6 +97,9 @@ public struct LibraryHomeView: View {
             } else if activeYear == nil {
                 activeYear = next.yearOffsets.first?.year
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .postcardLibraryDidMutate)) { _ in
+            mutationToken &+= 1
         }
     }
 

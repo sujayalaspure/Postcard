@@ -101,6 +101,9 @@ public struct ClipDetailView: View {
                 commitStoryDraftIfNeeded()
             }
         }
+        .onDisappear {
+            commitStoryDraftIfNeeded()
+        }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in
             Task { await refreshOfflineStatus() }
         }
