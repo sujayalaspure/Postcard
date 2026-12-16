@@ -100,6 +100,7 @@ public final class LibraryService: Sendable {
         options.clusterRadiusKm = settings.clusterRadiusKm
         options.inferenceWindowMinutes = settings.inferenceWindowMinutes
         options.clusterAndInfer = false
+        options.cameraOffsets = try store.fetchCameraOffsets()
 
         let store = self.store
         let cache = ExtractionCache { paths in try store.records(paths: paths).map(Self.strippingInferred) }
@@ -125,7 +126,7 @@ public final class LibraryService: Sendable {
                 try store.updateFolder(path: root, bookmark: nil, volumeUUID: nil, volumeName: nil, lastScanAt: Date())
             }
             var noLocation: [String: Int] = [:]
-            for r in result.records where r.metadata.coordinate == nil && rebuilt.inferred[r.file.path] == nil {
+            for r in result.records where r.effectiveCoordinate == nil && rebuilt.inferred[r.file.path] == nil {
                 noLocation[r.file.fileExtension, default: 0] += 1
             }
             var counts = result.counts
@@ -147,10 +148,11 @@ public final class LibraryService: Sendable {
 
     private func rebuildPlacesWithStats(settings: ScanSettings) throws -> (placeCount: Int, carried: Int, inferred: [String: Coordinate]) {
         let all = try store.allRecords(underFolders: store.folders().map(\.path)).map(Self.strippingInferred)
-        let inferred = GPSInference.infer(records: all, windowMinutes: settings.inferenceWindowMinutes,
-                                          radiusKm: settings.clusterRadiusKm)
+        let inferredDetails = GPSInference.inferDetailed(records: all, windowMinutes: settings.inferenceWindowMinutes,
+                                                         radiusKm: settings.clusterRadiusKm)
+        let inferred = inferredDetails.mapValues(\.coordinate)
         let places = PlaceBuilder.build(records: all, inferred: inferred, radiusKm: settings.clusterRadiusKm)
-        let carried = try store.replacePlaces(places, inferred: inferred)
+        let carried = try store.replacePlaces(places, inferredDetails: inferredDetails)
         return (places.count, carried, inferred)
     }
 

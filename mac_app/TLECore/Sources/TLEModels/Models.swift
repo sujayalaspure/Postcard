@@ -4,7 +4,7 @@
 import Foundation
 
 /// Bump whenever extraction rules change so cached rows are re-read on the next scan.
-public let currentExtractorVersion = 1
+public let currentExtractorVersion = 2
 
 // MARK: - Enums
 
@@ -51,6 +51,20 @@ public struct Coordinate: Codable, Sendable, Hashable {
     public init(latitude: Double, longitude: Double) {
         self.latitude = latitude
         self.longitude = longitude
+    }
+}
+
+/// Borrowed GPS location from a nearby-in-time geotagged file.
+public struct InferredLocation: Codable, Sendable, Hashable {
+    public var coordinate: Coordinate
+    public var anchorPath: String
+    /// Signed delta in seconds: `Int(targetCaptured - anchorCaptured)`.
+    public var deltaSec: Int
+
+    public init(coordinate: Coordinate, anchorPath: String, deltaSec: Int) {
+        self.coordinate = coordinate
+        self.anchorPath = anchorPath
+        self.deltaSec = deltaSec
     }
 }
 
@@ -230,6 +244,13 @@ public struct LocalDateTime: Codable, Sendable, Hashable, Comparable, CustomStri
         return days * 86_400 + hour * 3_600 + minute * 60 + second
     }
 
+    /// Returns a new `LocalDateTime` shifted by `seconds` (positive or negative).
+    public func adding(seconds: Int) -> LocalDateTime {
+        guard seconds != 0 else { return self }
+        let shifted = naiveSecondsSince1970 + seconds
+        return Self(date: Date(timeIntervalSince1970: TimeInterval(shifted)), timeZone: Self.utcTimeZone)
+    }
+
     /// ISO 8601 with offset when known: "2025-05-03T19:23:49+05:30", else "2025-05-03T19:23:49".
     public func isoString(utcOffsetMinutes: Int?) -> String {
         guard let offset = utcOffsetMinutes else { return isoString }
@@ -273,15 +294,20 @@ public struct ExtractedMetadata: Codable, Sendable, Hashable {
     public var captured: LocalDateTime?
     public var utcOffsetMinutes: Int?
     public var dateSource: DateSource?
+    public var cameraModel: String?
+    public var durationSec: Double?
 
     public init(coordinate: Coordinate? = nil, gpsSource: GPSSource? = nil,
                 captured: LocalDateTime? = nil, utcOffsetMinutes: Int? = nil,
-                dateSource: DateSource? = nil) {
+                dateSource: DateSource? = nil, cameraModel: String? = nil,
+                durationSec: Double? = nil) {
         self.coordinate = coordinate
         self.gpsSource = gpsSource
         self.captured = captured
         self.utcOffsetMinutes = utcOffsetMinutes
         self.dateSource = dateSource
+        self.cameraModel = cameraModel
+        self.durationSec = durationSec
     }
 
     public static let empty = ExtractedMetadata()
@@ -292,11 +318,23 @@ public struct MediaRecord: Codable, Sendable, Hashable {
     public var file: MediaFile
     public var metadata: ExtractedMetadata
     public var extractorVersion: Int
+    public var locationOverridden: Bool
+    public var manualCoordinate: Coordinate?
 
-    public init(file: MediaFile, metadata: ExtractedMetadata, extractorVersion: Int = currentExtractorVersion) {
+    public init(file: MediaFile, metadata: ExtractedMetadata, extractorVersion: Int = currentExtractorVersion,
+                locationOverridden: Bool = false, manualCoordinate: Coordinate? = nil) {
         self.file = file
         self.metadata = metadata
         self.extractorVersion = extractorVersion
+        self.locationOverridden = locationOverridden
+        self.manualCoordinate = manualCoordinate
+    }
+
+    /// Coordinate to use for clustering/display: manual override when `locationOverridden` is set,
+    /// otherwise the extracted/inferred metadata coordinate. Returns `nil` when cleared.
+    public var effectiveCoordinate: Coordinate? {
+        if locationOverridden { return manualCoordinate }
+        return metadata.coordinate
     }
 }
 

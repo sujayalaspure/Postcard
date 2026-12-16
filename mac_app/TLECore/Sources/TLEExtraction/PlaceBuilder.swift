@@ -11,7 +11,9 @@ public enum PlaceBuilder {
     public static func build(records: [MediaRecord], inferred: [String: Coordinate], radiusKm: Double) -> [PlaceRecord] {
         var located: [(record: MediaRecord, coord: Coordinate)] = []
         for r in records {
-            if let c = r.metadata.coordinate ?? inferred[r.file.path] { located.append((r, c)) }
+            if let c = r.effectiveCoordinate ?? (r.locationOverridden ? nil : inferred[r.file.path]) {
+                located.append((r, c))
+            }
         }
         guard !located.isEmpty else { return [] }
         let (labels, _) = DensityClusterer(radiusKm: radiusKm).cluster(located.map(\.coord))

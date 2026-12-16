@@ -72,19 +72,28 @@ public final class VisualIndexer: Sendable {
         }
 
         enum Outcome: Sendable {
-            case indexed(frames: [IndexedFrame], seconds: Double)
+            case indexed(frames: [IndexedFrame], ocrText: String?, seconds: Double)
             case failed(String)
             case offline
         }
         let store = self.store, analyzer = self.analyzer, model = self.modelID
         var pendingSaves: [(candidate: VisualIndexCandidate, frames: [IndexedFrame], error: String?)] = []
+        var pendingOCRs: [(mediaID: Int64, ocrText: String?)] = []
         pendingSaves.reserveCapacity(32)
         var lastFlush = Date()
 
         func flushSaves() throws {
             guard !pendingSaves.isEmpty else { return }
             try store.saveVisualIndexBatch(pendingSaves, model: model)
+            for (mediaID, ocrText) in pendingOCRs {
+                if let ocrText {
+                    try store.setOCRText(mediaID: mediaID, text: ocrText)
+                } else {
+                    try store.rebuildMediaFTS(mediaID: mediaID)
+                }
+            }
             pendingSaves.removeAll(keepingCapacity: true)
+            pendingOCRs.removeAll(keepingCapacity: true)
             lastFlush = Date()
         }
 
@@ -99,8 +108,9 @@ public final class VisualIndexer: Sendable {
                         guard FileManager.default.fileExists(atPath: c.file.path) else { return (c, .offline) }
                         let t0 = Date()
                         do {
-                            let frames = try await analyzer.analyse(c.file)
-                            return (c, .indexed(frames: frames, seconds: Date().timeIntervalSince(t0)))
+                            let result = try await analyzer.analyseDetailed(c.file)
+                            return (c, .indexed(frames: result.frames, ocrText: result.ocrText,
+                                                seconds: Date().timeIntervalSince(t0)))
                         } catch is CancellationError {
                             throw CancellationError()
                         } catch {
@@ -111,12 +121,13 @@ public final class VisualIndexer: Sendable {
                 for _ in 0..<concurrency { launch() }
                 while let (c, outcome) = try await group.next() {
                     switch outcome {
-                    case .indexed(let frames, let seconds):
+                    case .indexed(let frames, let ocrText, let seconds):
                         summary.indexed += 1
                         summary.frames += frames.count
                         if c.file.kind == .video { summary.videos += 1; summary.videoSeconds += seconds }
                         else { summary.photos += 1; summary.photoSeconds += seconds }
                         pendingSaves.append((c, frames, nil))
+                        pendingOCRs.append((c.mediaID, ocrText))
                     case .failed(let message):
                         summary.failed += 1
                         if summary.errors.count < 20 { summary.errors[c.file.path] = message }

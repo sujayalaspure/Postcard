@@ -1,4 +1,6 @@
+import AVFoundation
 import CoreGraphics
+import CoreText
 import Foundation
 import ImageIO
 import Testing
@@ -150,5 +152,118 @@ struct ModelTests {
         #expect(QueryHints.mentionsPerson("Kids on a beach"))
         #expect(!QueryHints.mentionsPerson("sunset over the sea"))
         #expect(!QueryHints.mentionsPerson("mermaid statue"))     // "me" only as a whole word
+    }
+}
+
+@Suite struct OCRAndSoundAndModelLocatorTests {
+    private static func imageWithText(_ text: String) -> CGImage {
+        let width = 600, height = 200
+        let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+
+        let font = CTFontCreateWithName("Helvetica-Bold" as CFString, 48, nil)
+        let attrs: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(red: 0, green: 0, blue: 0, alpha: 1),
+        ]
+        let attrStr = NSAttributedString(string: text, attributes: attrs)
+        let line = CTLineCreateWithAttributedString(attrStr)
+        ctx.textPosition = CGPoint(x: 32, y: 80)
+        CTLineDraw(line, ctx)
+        return ctx.makeImage()!
+    }
+
+    @Test func compactOCRLinesAndVisionOCR() throws {
+        #expect(SceneTagger.compactOCRLines(["  ", "a", "!", "Cafe  Namaste", "cafe namaste", "Goa 2025"]) == "Cafe Namaste\nGoa 2025")
+        #expect(SceneTagger.compactOCRLines(["One", "Two", "Three"], maxLines: 2) == "One\nTwo")
+
+        let img = Self.imageWithText("CAFE NAMASTE")
+        let recognized = try SceneTagger().recognizeText(img)
+        #expect(recognized?.uppercased().contains("CAFE") == true)
+        #expect(recognized?.uppercased().contains("NAMASTE") == true)
+
+        let combined = try SceneTagger().analyseWithOCR(img)
+        #expect(combined.ocrText?.uppercased().contains("NAMASTE") == true)
+    }
+
+    @Test func soundTagAggregationAndAudioPipeline() async throws {
+        let tags = SoundTagAnalyzer.aggregateClassifications([
+            [("silence", 0.99), ("wind", 0.42), ("water", 0.30)],
+            [("wind", 0.78), ("music", 0.61), ("chatter", 0.10)],
+        ], minConfidence: 0.25, maxTags: 2)
+        #expect(tags == [
+            SceneTag(label: "wind", confidence: 0.78),
+            SceneTag(label: "music", confidence: 0.61),
+        ])
+
+        // Write a short synthetic .mov with a 440 Hz PCM audio track and verify SoundTagAnalyzer runs cleanly.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tle-sound-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let audioURL = dir.appendingPathComponent("tone.wav")
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: 16_000,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ]
+        do {
+            let audioFile = try AVAudioFile(forWriting: audioURL, settings: settings)
+            let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
+            let frameCount: AVAudioFrameCount = 56_000   // 3.5 seconds
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount)!
+            buffer.frameLength = frameCount
+            let samples = buffer.floatChannelData![0]
+            for i in 0..<Int(frameCount) {
+                let t = Float(i) / 16_000.0
+                samples[i] = 0.25 * sin(2.0 * .pi * 440.0 * t) + 0.15 * sin(2.0 * .pi * 660.0 * t)
+            }
+            try audioFile.write(from: buffer)
+        }
+
+        let analyzed = try await SoundTagAnalyzer(minConfidence: 0.001, maxTags: 5).analyze(url: audioURL)
+        #expect(!analyzed.isEmpty)
+
+        // Photo files immediately return empty sound tags.
+        let photoTags = try await SoundTagAnalyzer().analyze(MediaFile(path: "/tmp/x.jpg", size: 1, mtime: 1, kind: .photo))
+        #expect(photoTags.isEmpty)
+    }
+
+    @Test func clipModelFilesAutoPrefersMobileCLIP2S2AndFallsBackToS0() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tle-models-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let fm = FileManager.default
+        try Data().write(to: dir.appendingPathComponent("vocab.json"))
+        try Data().write(to: dir.appendingPathComponent("merges.txt"))
+
+        // Only s0 present -> falls back to s0.
+        for name in ["mobileclip_s0_image.mlpackage", "mobileclip_s0_text.mlpackage"] {
+            try fm.createDirectory(at: dir.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        let fallback = try ClipModelFiles.locate(explicit: dir.path)
+        #expect(fallback.variant == "s0")
+        #expect(fallback.modelID == "mobileclip-s0")
+
+        // Adding mobileclip2-s2 -> auto-prefers mobileclip2-s2, while explicit variant "s0" still selects s0.
+        for name in ["mobileclip2_s2_image.mlpackage", "mobileclip2_s2_text.mlpackage"] {
+            try fm.createDirectory(at: dir.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        let preferred = try ClipModelFiles.locate(explicit: dir.path)
+        #expect(preferred.variant == "mobileclip2-s2")
+        #expect(preferred.modelID == "mobileclip2-s2")
+        #expect(preferred.imageModel.lastPathComponent == "mobileclip2_s2_image.mlpackage")
+        #expect(preferred.textModel.lastPathComponent == "mobileclip2_s2_text.mlpackage")
+
+        let explicitS0 = try ClipModelFiles.locate(explicit: dir.path, variant: "s0")
+        #expect(explicitS0.modelID == "mobileclip-s0")
     }
 }

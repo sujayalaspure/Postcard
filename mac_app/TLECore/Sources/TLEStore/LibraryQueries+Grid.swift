@@ -19,7 +19,10 @@ enum MediaGridQuery {
             .joined(separator: " ")
     }
 
-    static func whereComponents(for filter: MediaGridFilter) -> (clauses: [String], args: [(any DatabaseValueConvertible)?]) {
+    static func whereComponents(
+        for filter: MediaGridFilter,
+        includeQuery: Bool = true
+    ) -> (clauses: [String], args: [(any DatabaseValueConvertible)?]) {
         var clauses: [String] = []
         var args: [(any DatabaseValueConvertible)?] = []
 
@@ -66,7 +69,8 @@ enum MediaGridQuery {
             for m in monthStrings { args.append(m) }
         }
 
-        if let rawQuery = filter.query?.trimmingCharacters(in: .whitespacesAndNewlines), !rawQuery.isEmpty {
+        if includeQuery,
+           let rawQuery = filter.query?.trimmingCharacters(in: .whitespacesAndNewlines), !rawQuery.isEmpty {
             if let matchExpr = ftsMatchExpression(for: rawQuery) {
                 clauses.append("m.id IN (SELECT media_id FROM media_fts WHERE media_fts MATCH ?)")
                 args.append(matchExpr)
@@ -148,6 +152,52 @@ enum MediaGridQuery {
         return offsets
     }
 
+    static func filteredMediaIDs(_ db: Database, filter: MediaGridFilter) throws -> Set<Int64>? {
+        let hasSQLFilter = !filter.includeHidden
+            || filter.kind != .all
+            || filter.gpsFilter != .all
+            || filter.placeID != nil
+            || !filter.years.isEmpty
+            || !filter.months.isEmpty
+        guard hasSQLFilter else { return nil }
+        let (clauses, args) = whereComponents(for: filter, includeQuery: false)
+        let whereSQL = clauses.isEmpty ? "" : " WHERE " + clauses.joined(separator: " AND ")
+        let ids = try Int64.fetchAll(db, sql: "SELECT m.id FROM media m" + whereSQL,
+                                     arguments: StatementArguments(args))
+        return Set(ids)
+    }
+
+    static func searchFTS(
+        _ db: Database,
+        query: String,
+        filter: MediaGridFilter,
+        limit: Int
+    ) throws -> [(mediaID: Int64, score: Double)] {
+        let safeLimit = max(0, limit)
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard safeLimit > 0, !trimmed.isEmpty,
+              let matchExpr = ftsMatchExpression(for: trimmed) else {
+            return []
+        }
+        var (clauses, args) = whereComponents(for: filter, includeQuery: false)
+        clauses.append("media_fts MATCH ?")
+        args.append(matchExpr)
+        args.append(safeLimit)
+        let whereSQL = " WHERE " + clauses.joined(separator: " AND ")
+        let sql = """
+            SELECT m.id, -bm25(media_fts) AS rank_score
+            FROM media_fts
+            JOIN media m ON m.id = media_fts.rowid
+            \(whereSQL)
+            ORDER BY rank_score DESC, m.captured_local IS NULL ASC, m.captured_local DESC, m.id DESC
+            LIMIT ?
+            """
+        return try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args)).map { row in
+            let rawScore: Double = row["rank_score"] ?? 0
+            return (mediaID: row["id"], score: max(1e-6, rawScore))
+        }
+    }
+
     static let gridColumns = """
         m.id, m.path, m.kind, m.size, m.mtime, m.captured_local, m.duration_sec,
         m.gps_source, m.location_overridden, m.is_favorite, m.is_hidden,
@@ -201,6 +251,22 @@ extension LibraryQueries {
             try MediaGridQuery.yearOffsets(db, filter: filter, sort: sort)
         }
     }
+
+    public func searchMediaFTS(
+        query: String,
+        filter: MediaGridFilter = MediaGridFilter(),
+        limit: Int = 200
+    ) throws -> [(mediaID: Int64, score: Double)] {
+        try readPool.read { db in
+            try MediaGridQuery.searchFTS(db, query: query, filter: filter, limit: limit)
+        }
+    }
+
+    public func filteredMediaIDs(filter: MediaGridFilter = MediaGridFilter()) throws -> Set<Int64>? {
+        try readPool.read { db in
+            try MediaGridQuery.filteredMediaIDs(db, filter: filter)
+        }
+    }
 }
 
 extension LibraryStore {
@@ -227,6 +293,22 @@ extension LibraryStore {
     ) throws -> [YearOffset] {
         try pool.read { db in
             try MediaGridQuery.yearOffsets(db, filter: filter, sort: sort)
+        }
+    }
+
+    public func searchMediaFTS(
+        query: String,
+        filter: MediaGridFilter = MediaGridFilter(),
+        limit: Int = 200
+    ) throws -> [(mediaID: Int64, score: Double)] {
+        try pool.read { db in
+            try MediaGridQuery.searchFTS(db, query: query, filter: filter, limit: limit)
+        }
+    }
+
+    public func filteredMediaIDs(filter: MediaGridFilter = MediaGridFilter()) throws -> Set<Int64>? {
+        try pool.read { db in
+            try MediaGridQuery.filteredMediaIDs(db, filter: filter)
         }
     }
 

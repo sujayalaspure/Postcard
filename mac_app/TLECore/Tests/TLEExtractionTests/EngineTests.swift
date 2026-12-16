@@ -108,4 +108,30 @@ import TLEModels
         #expect(readingUpdates <= 20)
         #expect(seen.last?.filesDone == 300)
     }
+
+    @Test func appliesCameraOffsetsToFreshReadsOnly() async throws {
+        let (t, paths) = try Self.fixture(count: 2)
+        let reader = FakeReader(canned: [
+            paths[0]: ExtractedMetadata(coordinate: Coordinate(latitude: 10, longitude: 76),
+                                        gpsSource: .metadata,
+                                        captured: dt(10, 0),
+                                        dateSource: .exifOriginal,
+                                        cameraModel: "Sony A7IV"),
+            paths[1]: ExtractedMetadata(captured: dt(10, 50),
+                                        dateSource: .exifOriginal,
+                                        cameraModel: "iPhone 15 Pro"),
+        ])
+        var options = ExtractionOptions()
+        options.cameraOffsets = ["Sony A7IV": 2400]   // +40 minutes -> 10:40, within 30 min of 10:50
+        let first = try await ExtractionEngine(reader: reader, options: options).run(folders: [t.path])
+        let sony = try #require(first.records.first { $0.file.path == paths[0] })
+        #expect(sony.metadata.captured == dt(10, 40))
+        #expect(first.inferredDetails[paths[1]]?.deltaSec == 600)
+
+        // Second run with cache hit must NOT double-apply the offset.
+        let second = try await ExtractionEngine(reader: reader, cache: Self.cacheFrom(first.records), options: options)
+            .run(folders: [t.path])
+        let sonyCached = try #require(second.records.first { $0.file.path == paths[0] })
+        #expect(sonyCached.metadata.captured == dt(10, 40))
+    }
 }

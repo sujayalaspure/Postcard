@@ -150,6 +150,17 @@ import TLEModels
         #expect(m.utcOffsetMinutes == 330)
     }
 
+    @Test func cameraModelFormattingAndExtraction() async {
+        let dir = Fixtures.tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let f1 = photo("a.jpg", tiff: [kCGImagePropertyTIFFMake as String: "Apple",
+                                       kCGImagePropertyTIFFModel as String: "iPhone 15 Pro"], in: dir)
+        #expect(await reader.read(f1).cameraModel == "Apple iPhone 15 Pro")
+
+        let f2 = photo("b.jpg", tiff: [kCGImagePropertyTIFFMake as String: "Canon",
+                                       kCGImagePropertyTIFFModel as String: "Canon EOS R5"], in: dir)
+        #expect(await reader.read(f2).cameraModel == "Canon EOS R5")
+    }
+
     @Test func southWestNegate() async {
         let dir = Fixtures.tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
         let f = photo(gps: Fixtures.gpsDict(lat: 33.8688, latRef: "S", lon: 151.2093, lonRef: "W"), in: dir)
@@ -221,13 +232,16 @@ import TLEModels
         let dir = Fixtures.tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appendingPathComponent("clip.mov")
         try await Fixtures.writeMOV(at: url, location: "+14.0927+074.4877+095.000/",
-                                    creationDate: "2025-05-03T19:23:49+0530")
+                                    creationDate: "2025-05-03T19:23:49+0530",
+                                    make: "DJI", model: "Osmo Action 4")
         let m = await VideoReader().read(Fixtures.mediaFile(url, kind: .video))
         #expect(m.coordinate == Coordinate(latitude: 14.0927, longitude: 74.4877))
         #expect(m.gpsSource == .metadata)
         #expect(m.captured?.isoString == "2025-05-03T19:23:49")
         #expect(m.utcOffsetMinutes == 330)
         #expect(m.dateSource == .quicktimeCreation)
+        #expect(m.cameraModel == "DJI Osmo Action 4")
+        #expect((m.durationSec ?? 0) > 0.3)
     }
 
     @Test func djiSidecarFallbacks() async throws {

@@ -32,12 +32,25 @@ public struct VideoReader: MetadataReader {
         }
         let locIDs: [AVMetadataIdentifier] = [.quickTimeMetadataLocationISO6709]
         let dateIDs: [AVMetadataIdentifier] = [.quickTimeMetadataCreationDate]
-        if find(locIDs) == nil || find(dateIDs) == nil,
+        let modelIDs: [AVMetadataIdentifier] = [.quickTimeMetadataModel, .commonIdentifierModel]
+        let makeIDs: [AVMetadataIdentifier] = [.quickTimeMetadataMake, .commonIdentifierMake]
+        if find(locIDs) == nil || find(dateIDs) == nil || find(modelIDs) == nil,
            let formats = try? await asset.load(.availableMetadataFormats) {
             for format in formats {
                 if let more = try? await asset.loadMetadata(for: format) { items += more }
             }
         }
+
+        if let cmDuration = try? await asset.load(.duration) {
+            let sec = CMTimeGetSeconds(cmDuration)
+            if sec.isFinite && sec > 0 {
+                result.durationSec = sec
+            }
+        }
+
+        let qtMake = await Self.firstString(in: items, matching: makeIDs)
+        let qtModel = await Self.firstString(in: items, matching: modelIDs)
+        result.cameraModel = CameraModelFormatter.format(make: qtMake, model: qtModel)
 
         // GPS
         if let item = find(locIDs), let s = try? await item.load(.stringValue), let c = ISO6709.parse(s) {
@@ -87,6 +100,17 @@ public struct VideoReader: MetadataReader {
             set(LocalDateTime(date: Date(timeIntervalSince1970: file.mtime)), nil, .mtime)
         }
         return result
+    }
+
+    private static func firstString(in items: [AVMetadataItem], matching ids: [AVMetadataIdentifier]) async -> String? {
+        for id in ids {
+            if let item = items.first(where: { $0.identifier == id }),
+               let value = try? await item.load(.stringValue) {
+                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { return trimmed }
+            }
+        }
+        return nil
     }
 
     private static func assetCreationDate(_ asset: AVURLAsset) async -> ParsedDate? {

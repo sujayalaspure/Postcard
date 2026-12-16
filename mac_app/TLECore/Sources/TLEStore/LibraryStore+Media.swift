@@ -16,11 +16,19 @@ extension LibraryStore {
         meta.captured = (row["captured_local"] as String?).flatMap(LocalDateTime.init(isoString:))
         meta.utcOffsetMinutes = row["utc_offset_min"]
         meta.dateSource = (row["date_source"] as String?).flatMap(DateSource.init(rawValue:))
-        return MediaRecord(file: file, metadata: meta, extractorVersion: row["extractor_version"])
+        meta.cameraModel = row["camera_model"]
+        meta.durationSec = row["duration_sec"]
+        let overridden = (row["location_overridden"] as Int64? ?? 0) != 0
+        var manualCoord: Coordinate?
+        if let mLat: Double = row["manual_lat"], let mLon: Double = row["manual_lon"] {
+            manualCoord = Coordinate(latitude: mLat, longitude: mLon)
+        }
+        return MediaRecord(file: file, metadata: meta, extractorVersion: row["extractor_version"],
+                           locationOverridden: overridden, manualCoordinate: manualCoord)
     }
 
     private static let recordColumns = """
-        path, kind, size, mtime, lat, lon, gps_source, captured_local, utc_offset_min, date_source, extractor_version
+        path, kind, size, mtime, lat, lon, gps_source, captured_local, utc_offset_min, date_source, camera_model, duration_sec, extractor_version, location_overridden, manual_lat, manual_lon
         """
 
     // MARK: Reads
@@ -91,13 +99,15 @@ extension LibraryStore {
             let folderID = try Int64.fetchOne(db, sql: "SELECT id FROM folders WHERE path = ?", arguments: [folder])!
             let st = try db.cachedStatement(sql: """
                 INSERT INTO media (folder_id, path, kind, size, mtime, lat, lon, captured_at, captured_local,
-                                   utc_offset_min, date_source, gps_source, extractor_version)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                   utc_offset_min, date_source, gps_source, camera_model, duration_sec, extractor_version)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(path) DO UPDATE SET
                   folder_id = excluded.folder_id, kind = excluded.kind, size = excluded.size, mtime = excluded.mtime,
                   lat = excluded.lat, lon = excluded.lon, captured_at = excluded.captured_at,
                   captured_local = excluded.captured_local, utc_offset_min = excluded.utc_offset_min,
                   date_source = excluded.date_source, gps_source = excluded.gps_source,
+                  camera_model = COALESCE(excluded.camera_model, media.camera_model),
+                  duration_sec = COALESCE(excluded.duration_sec, media.duration_sec),
                   extractor_version = excluded.extractor_version, place_id = NULL
                 """)
             for r in records {
@@ -106,7 +116,8 @@ extension LibraryStore {
                     folderID, r.file.path, r.file.kind.rawValue, r.file.size, r.file.mtime,
                     m.coordinate?.latitude, m.coordinate?.longitude,
                     m.captured?.isoString(utcOffsetMinutes: m.utcOffsetMinutes), m.captured?.isoString,
-                    m.utcOffsetMinutes, m.dateSource?.rawValue, m.gpsSource?.rawValue, r.extractorVersion,
+                    m.utcOffsetMinutes, m.dateSource?.rawValue, m.gpsSource?.rawValue,
+                    m.cameraModel, m.durationSec, r.extractorVersion,
                 ]
                 try st.execute(arguments: StatementArguments(args))
             }

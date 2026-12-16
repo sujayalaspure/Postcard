@@ -27,6 +27,22 @@ extension LibraryStore {
     /// Returns the number of names carried over.
     @discardableResult
     public func replacePlaces(_ places: [PlaceRecord], inferred: [String: Coordinate] = [:]) throws -> Int {
+        let payloads = inferred.mapValues { (coordinate: $0, anchorPath: String?.none, deltaSec: Int?.none) }
+        return try replacePlacesImpl(places, inferred: payloads)
+    }
+
+    @discardableResult
+    public func replacePlaces(_ places: [PlaceRecord], inferredDetails: [String: InferredLocation]) throws -> Int {
+        let payloads = inferredDetails.mapValues {
+            (coordinate: $0.coordinate, anchorPath: String?.some($0.anchorPath), deltaSec: Int?.some($0.deltaSec))
+        }
+        return try replacePlacesImpl(places, inferred: payloads)
+    }
+
+    private func replacePlacesImpl(
+        _ places: [PlaceRecord],
+        inferred: [String: (coordinate: Coordinate, anchorPath: String?, deltaSec: Int?)]
+    ) throws -> Int {
         try pool.write { db in
             let old = try Row.fetchAll(db, sql: """
                 SELECT cluster_id, month, lat, lon, name, country, name_is_manual FROM places
@@ -79,30 +95,59 @@ extension LibraryStore {
             }
 
             if !inferred.isEmpty {
+                let anchorPaths = Array(Set(inferred.values.compactMap(\.anchorPath)))
+                var anchorIDByPath: [String: Int64] = [:]
+                for start in stride(from: 0, to: anchorPaths.count, by: 500) {
+                    let slice = Array(anchorPaths[start..<min(start + 500, anchorPaths.count)])
+                    let marks = Array(repeating: "?", count: slice.count).joined(separator: ",")
+                    for row in try Row.fetchAll(db, sql: "SELECT id, path FROM media WHERE path IN (\(marks))",
+                                                arguments: StatementArguments(slice)) {
+                        anchorIDByPath[row["path"]] = row["id"]
+                    }
+                }
+
                 if inferred.count <= 16 {
-                    let st = try db.cachedStatement(sql: "UPDATE media SET lat = ?, lon = ?, gps_source = 'inferred' WHERE path = ?")
-                    for (path, c) in inferred { try st.execute(arguments: [c.latitude, c.longitude, path]) }
+                    let st = try db.cachedStatement(sql: """
+                        UPDATE media
+                        SET lat = ?, lon = ?, gps_source = 'inferred',
+                            inferred_anchor_id = ?, inferred_delta_sec = ?
+                        WHERE path = ? AND location_overridden = 0
+                        """)
+                    for (path, info) in inferred {
+                        let anchorID = info.anchorPath.flatMap { anchorIDByPath[$0] }
+                        try st.execute(arguments: [info.coordinate.latitude, info.coordinate.longitude,
+                                                   anchorID, info.deltaSec, path])
+                    }
                 } else {
-                    try db.execute(sql: "CREATE TEMP TABLE _tle_inferred (path TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL)")
+                    try db.execute(sql: """
+                        CREATE TEMP TABLE _tle_inferred (
+                            path TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL,
+                            anchor_id INTEGER, delta_sec INTEGER
+                        )
+                        """)
                     let pairs = Array(inferred)
-                    for start in stride(from: 0, to: pairs.count, by: 250) {
-                        let slice = pairs[start..<min(start + 250, pairs.count)]
-                        let values = Array(repeating: "(?, ?, ?)", count: slice.count).joined(separator: ",")
+                    for start in stride(from: 0, to: pairs.count, by: 200) {
+                        let slice = pairs[start..<min(start + 200, pairs.count)]
+                        let values = Array(repeating: "(?, ?, ?, ?, ?)", count: slice.count).joined(separator: ",")
                         var args: [(any DatabaseValueConvertible)?] = []
-                        args.reserveCapacity(slice.count * 3)
-                        for (path, c) in slice {
+                        args.reserveCapacity(slice.count * 5)
+                        for (path, info) in slice {
                             args.append(path)
-                            args.append(c.latitude)
-                            args.append(c.longitude)
+                            args.append(info.coordinate.latitude)
+                            args.append(info.coordinate.longitude)
+                            args.append(info.anchorPath.flatMap { anchorIDByPath[$0] })
+                            args.append(info.deltaSec)
                         }
-                        try db.execute(sql: "INSERT INTO _tle_inferred (path, lat, lon) VALUES \(values)",
-                                       arguments: StatementArguments(args))
+                        try db.execute(sql: """
+                            INSERT INTO _tle_inferred (path, lat, lon, anchor_id, delta_sec) VALUES \(values)
+                            """, arguments: StatementArguments(args))
                     }
                     try db.execute(sql: """
                         UPDATE media
-                        SET lat = i.lat, lon = i.lon, gps_source = 'inferred'
+                        SET lat = i.lat, lon = i.lon, gps_source = 'inferred',
+                            inferred_anchor_id = i.anchor_id, inferred_delta_sec = i.delta_sec
                         FROM _tle_inferred AS i
-                        WHERE media.path = i.path
+                        WHERE media.path = i.path AND media.location_overridden = 0
                         """)
                     try db.execute(sql: "DROP TABLE _tle_inferred")
                 }

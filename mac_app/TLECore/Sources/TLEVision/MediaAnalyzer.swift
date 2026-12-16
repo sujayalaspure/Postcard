@@ -16,17 +16,25 @@ public struct MediaAnalyzer: Sendable {
     }
 
     public func analyse(_ file: MediaFile) async throws -> [IndexedFrame] {
+        try await analyseDetailed(file).frames
+    }
+
+    public func analyseDetailed(_ file: MediaFile) async throws -> (frames: [IndexedFrame], ocrText: String?) {
         var lastEmbedding: [Float]?
         var out: [IndexedFrame] = []
+        var ocrLines: [String] = []
         try await sampler.streamFrames(for: file) { frame in
             try Task.checkCancellation()
             let v = try model.embed(image: frame.image)
             if let last = lastEmbedding, EmbeddingCodec.dot(last, v) >= duplicateThreshold { return }
             lastEmbedding = v
-            let scene = try tagger.analyse(frame.image)
+            let scene = try tagger.analyseWithOCR(frame.image)
+            if let ocr = scene.ocrText {
+                ocrLines.append(contentsOf: ocr.components(separatedBy: .newlines))
+            }
             out.append(IndexedFrame(timeSec: frame.timeSec, people: scene.people,
                                     embedding: EmbeddingCodec.encode(v), tags: scene.tags))
         }
-        return out
+        return (out, SceneTagger.compactOCRLines(ocrLines, maxLines: tagger.maxOCRLines))
     }
 }

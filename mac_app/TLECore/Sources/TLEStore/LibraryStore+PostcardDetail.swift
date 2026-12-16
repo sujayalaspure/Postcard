@@ -270,4 +270,45 @@ extension LibraryStore {
             try Self.rebuildMediaFTS(db, mediaID: mediaID)
         }
     }
+
+    public func setOCRText(mediaID: Int64, text: String?) throws {
+        let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stored = (trimmed?.isEmpty == false) ? trimmed : nil
+        try pool.write { db in
+            try db.execute(sql: "UPDATE media SET ocr_text = ? WHERE id = ?",
+                           arguments: [stored, mediaID])
+            try Self.rebuildMediaFTS(db, mediaID: mediaID)
+        }
+    }
+
+    /// Replaces auto-generated tags (`is_manual = 0`) in `groupKind` while preserving any
+    /// manually added tags and any previously dismissed (`is_hidden = 1`) auto-tags.
+    public func saveAutoTags(mediaID: Int64, groupKind: MediaTagGroup, labels: [String]) throws {
+        try pool.write { db in
+            guard try Bool.fetchOne(db, sql: "SELECT 1 FROM media WHERE id = ?", arguments: [mediaID]) == true else {
+                return
+            }
+            try db.execute(sql: """
+                DELETE FROM media_tags
+                WHERE media_id = ? AND group_kind = ? AND is_manual = 0 AND is_hidden = 0
+                """, arguments: [mediaID, groupKind.rawValue])
+
+            var seen = Set<String>()
+            let insertSt = try db.cachedStatement(sql: """
+                INSERT INTO media_tags (media_id, group_kind, label, is_manual, is_hidden)
+                VALUES (?, ?, ?, 0, 0)
+                ON CONFLICT(media_id, group_kind, label) DO NOTHING
+                """)
+            for raw in labels {
+                let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !clean.isEmpty, seen.insert(clean).inserted else { continue }
+                try insertSt.execute(arguments: [mediaID, groupKind.rawValue, clean])
+            }
+            if groupKind == .sound {
+                try db.execute(sql: "UPDATE media SET audio_indexed_at = ? WHERE id = ?",
+                               arguments: [Timestamps.iso(Date()), mediaID])
+            }
+            try Self.rebuildMediaFTS(db, mediaID: mediaID)
+        }
+    }
 }

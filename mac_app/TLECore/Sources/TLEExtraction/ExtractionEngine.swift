@@ -36,6 +36,9 @@ public struct ExtractionOptions: Sendable {
     public var progressInterval: Double = 0.1
     /// When false, skips GPS inference and place clustering (used when caller rebuilds library-wide).
     public var clusterAndInfer: Bool = true
+    /// Per-camera clock offsets in seconds (keyed by `ExtractedMetadata.cameraModel`), applied to
+    /// freshly extracted capture timestamps before inference/clustering.
+    public var cameraOffsets: [String: Int] = [:]
 
     public init() {}
 }
@@ -61,6 +64,8 @@ public struct ExtractionResult: Sendable {
     public var records: [MediaRecord]
     /// path -> borrowed coordinate, for files without their own GPS.
     public var inferred: [String: Coordinate]
+    /// path -> borrowed coordinate + anchor path + delta seconds.
+    public var inferredDetails: [String: InferredLocation]
     public var places: [PlaceRecord]
     public var counts: ExtractionCounts
     public var duration: TimeInterval
@@ -200,7 +205,13 @@ public final class ExtractionEngine: Sendable {
                     guard let (idx, meta) = await group.next() else { break }
                     inFlight -= 1
                     let file = toRead[idx]
-                    let rec = MediaRecord(file: file, metadata: meta, extractorVersion: options.extractorVersion)
+                    var adjustedMeta = meta
+                    if let camera = adjustedMeta.cameraModel,
+                       let offset = options.cameraOffsets[camera], offset != 0,
+                       let captured = adjustedMeta.captured {
+                        adjustedMeta.captured = captured.adding(seconds: offset)
+                    }
+                    let rec = MediaRecord(file: file, metadata: adjustedMeta, extractorVersion: options.extractorVersion)
                     records[file.path] = rec
                     batch.append(rec)
                     counts.freshReads += 1
@@ -219,26 +230,29 @@ public final class ExtractionEngine: Sendable {
             // 4. infer + cluster
             let all = records.values.sorted { $0.file.path < $1.file.path }
             let inferred: [String: Coordinate]
+            let inferredDetails: [String: InferredLocation]
             let places: [PlaceRecord]
             if options.clusterAndInfer {
                 emit(ScanProgress(phase: .clustering, filesTotal: total, filesDone: total,
                                   cacheHits: counts.cacheHits), force: true)
-                inferred = GPSInference.infer(records: all, windowMinutes: options.inferenceWindowMinutes,
-                                              radiusKm: options.clusterRadiusKm)
+                inferredDetails = GPSInference.inferDetailed(records: all, windowMinutes: options.inferenceWindowMinutes,
+                                                             radiusKm: options.clusterRadiusKm)
+                inferred = inferredDetails.mapValues(\.coordinate)
                 places = PlaceBuilder.build(records: all, inferred: inferred, radiusKm: options.clusterRadiusKm)
             } else {
+                inferredDetails = [:]
                 inferred = [:]
                 places = []
             }
             counts.total = all.count
-            counts.located = all.reduce(0) { $0 + ($1.metadata.coordinate != nil ? 1 : 0) }
+            counts.located = all.reduce(0) { $0 + ($1.effectiveCoordinate != nil ? 1 : 0) }
             counts.inferred = inferred.count
             counts.noLocation = counts.total - counts.located - counts.inferred
 
             emit(ScanProgress(phase: .done, filesTotal: total, filesDone: total,
                               cacheHits: counts.cacheHits), force: true)
-            return ExtractionResult(records: all, inferred: inferred, places: places, counts: counts,
-                                    duration: seconds(clock.now - start))
+            return ExtractionResult(records: all, inferred: inferred, inferredDetails: inferredDetails,
+                                    places: places, counts: counts, duration: seconds(clock.now - start))
         } catch is CancellationError {
             emit(ScanProgress(phase: .cancelled, cacheHits: counts.cacheHits), force: true)
             throw CancellationError()

@@ -25,6 +25,8 @@ public enum ClipModelError: Error, Sendable, CustomStringConvertible {
 /// Where the model files live and which variant to use.
 public struct ClipModelFiles: Sendable, Hashable {
     public static let defaultVariant = "s0"
+    public static let v2Variant = "mobileclip2-s2"
+    public static let preferredVariants = [v2Variant, defaultVariant]
     public var directory: URL
     public var variant: String
 
@@ -32,10 +34,25 @@ public struct ClipModelFiles: Sendable, Hashable {
         self.directory = directory; self.variant = variant
     }
 
+    private var isV2S2: Bool {
+        variant == Self.v2Variant || variant == "mobileclip2_s2"
+    }
+
     /// Stored with every index row, so switching variants re-indexes instead of mixing spaces.
-    public var modelID: String { "mobileclip-\(variant)" }
-    public var imageModel: URL { directory.appendingPathComponent("mobileclip_\(variant)_image.mlpackage") }
-    public var textModel: URL { directory.appendingPathComponent("mobileclip_\(variant)_text.mlpackage") }
+    public var modelID: String {
+        isV2S2 ? Self.v2Variant : "mobileclip-\(variant)"
+    }
+
+    public var imageModel: URL {
+        let filename = isV2S2 ? "mobileclip2_s2_image.mlpackage" : "mobileclip_\(variant)_image.mlpackage"
+        return directory.appendingPathComponent(filename)
+    }
+
+    public var textModel: URL {
+        let filename = isV2S2 ? "mobileclip2_s2_text.mlpackage" : "mobileclip_\(variant)_text.mlpackage"
+        return directory.appendingPathComponent(filename)
+    }
+
     public var vocab: URL { directory.appendingPathComponent("vocab.json") }
     public var merges: URL { directory.appendingPathComponent("merges.txt") }
 
@@ -46,7 +63,8 @@ public struct ClipModelFiles: Sendable, Hashable {
     /// Finds the model directory: an explicit path, `$TLE_MODELS_DIR`, the app bundle's
     /// `Resources/Models`, then a `Models` folder in the current directory or any parent
     /// (so `tle` works from anywhere inside the repo).
-    public static func locate(explicit: String? = nil, variant: String = defaultVariant) throws -> ClipModelFiles {
+    /// When `variant` is nil, automatically prefers `mobileclip2-s2` if present, otherwise `s0`.
+    public static func locate(explicit: String? = nil, variant: String? = nil) throws -> ClipModelFiles {
         var candidates: [URL] = []
         if let explicit { candidates.append(URL(fileURLWithPath: (explicit as NSString).expandingTildeInPath)) }
         if let env = ProcessInfo.processInfo.environment["TLE_MODELS_DIR"] { candidates.append(URL(fileURLWithPath: env)) }
@@ -57,9 +75,12 @@ public struct ClipModelFiles: Sendable, Hashable {
             candidates.append(dir.appendingPathComponent("mac_app/Models"))
             dir.deleteLastPathComponent()
         }
-        for c in candidates {
-            let files = ClipModelFiles(directory: c, variant: variant)
-            if files.isComplete { return files }
+        let variantsToTry = variant.map { [$0] } ?? preferredVariants
+        for v in variantsToTry {
+            for c in candidates {
+                let files = ClipModelFiles(directory: c, variant: v)
+                if files.isComplete { return files }
+            }
         }
         throw ClipModelError.modelsNotFound(candidates.map(\.path))
     }
@@ -74,6 +95,7 @@ public final class ClipModel: @unchecked Sendable {
     private let tokenizer: CLIPTokenizer
     private let imageInputName: String
     private let imageConstraint: MLImageConstraint
+    private let textInputName: String
 
     public init(files: ClipModelFiles, computeUnits: MLComputeUnits = .all) throws {
         self.files = files
@@ -88,6 +110,13 @@ public final class ClipModel: @unchecked Sendable {
         }
         imageInputName = name
         imageConstraint = constraint
+        if text.modelDescription.inputDescriptionsByName["text"] != nil {
+            textInputName = "text"
+        } else if let firstTextInput = text.modelDescription.inputDescriptionsByName.keys.first {
+            textInputName = firstTextInput
+        } else {
+            throw ClipModelError.badOutput("text model has no input")
+        }
     }
 
     /// Unit-length embedding of an image (center-cropped to the model's 256×256 input).
@@ -105,7 +134,7 @@ public final class ClipModel: @unchecked Sendable {
         let array = try MLMultiArray(shape: [1, NSNumber(value: CLIPTokenizer.contextLength)], dataType: .int32)
         let ptr = array.dataPointer.assumingMemoryBound(to: Int32.self)
         for (i, id) in ids.enumerated() { ptr[i] = id }
-        let input = try MLDictionaryFeatureProvider(dictionary: ["text": array])
+        let input = try MLDictionaryFeatureProvider(dictionary: [textInputName: array])
         return try Self.vector(from: try text.prediction(from: input))
     }
 

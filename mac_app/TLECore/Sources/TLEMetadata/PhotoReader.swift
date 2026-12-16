@@ -22,6 +22,11 @@ public struct PhotoReader: MetadataReader {
         let exif = props[kCGImagePropertyExifDictionary as String] as? [String: Any]
         let tiff = props[kCGImagePropertyTIFFDictionary as String] as? [String: Any]
 
+        result.cameraModel = CameraModelFormatter.format(
+            make: tiff?[kCGImagePropertyTIFFMake as String] as? String,
+            model: tiff?[kCGImagePropertyTIFFModel as String] as? String
+        )
+
         if let gps, let c = coordinate(fromGPS: gps) {
             result.coordinate = c
             result.gpsSource = .metadata

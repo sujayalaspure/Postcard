@@ -53,11 +53,14 @@ enum Fixtures {
     }
 
     /// Writes a short solid-colour MOV with optional QuickTime metadata.
-    static func writeMOV(at url: URL, location: String? = nil, creationDate: String? = nil) async throws {
+    static func writeMOV(at url: URL, location: String? = nil, creationDate: String? = nil,
+                         make: String? = nil, model: String? = nil) async throws {
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         var items: [AVMetadataItem] = []
         if let location { items.append(metadataItem(.quickTimeMetadataLocationISO6709, location)) }
         if let creationDate { items.append(metadataItem(.quickTimeMetadataCreationDate, creationDate)) }
+        if let make { items.append(metadataItem(.quickTimeMetadataMake, make)) }
+        if let model { items.append(metadataItem(.quickTimeMetadataModel, model)) }
         writer.metadata = items
         let settings: [String: Any] = [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 64, AVVideoHeightKey: 64]
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
