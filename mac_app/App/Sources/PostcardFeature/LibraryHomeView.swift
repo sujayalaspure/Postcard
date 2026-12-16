@@ -1,0 +1,313 @@
+import AppCore
+import MapFeature
+import SwiftUI
+import TLEModels
+
+/// Screen 1: Search and Library Home with controls row, virtualized `NSCollectionView` grid,
+/// `Year / Month` popover, Quick Look on `Tab`, and right-edge `YearJumpRail`.
+public struct LibraryHomeView: View {
+    @Environment(AppModel.self) private var model
+
+    public let searchQuery: String
+    public let mediaKind: MediaKindFilter
+    public let onOpenDetail: (_ mediaID: Int64, _ contextIDs: [Int64]) -> Void
+
+    @State private var debouncedQuery = ""
+    @State private var sort: MediaGridSort = .newestFirst
+    @State private var groupByDay = false
+    @State private var includeHidden = false
+    @State private var gpsFilter: GPSLocationFilter = .all
+    @State private var thumbnailSide: Double = 140
+    @State private var showDateFilter = false
+
+    @State private var metadata = PostcardGridMetadata.empty
+    @State private var hasLoadedOnce = false
+    @State private var reloadToken = 0
+    @State private var selectedMediaID: Int64?
+    @State private var activeYear: Int?
+    @State private var jumpRequest: PostcardYearJumpRequest?
+
+    public init(
+        searchQuery: String,
+        mediaKind: MediaKindFilter,
+        onOpenDetail: @escaping (_ mediaID: Int64, _ contextIDs: [Int64]) -> Void
+    ) {
+        self.searchQuery = searchQuery
+        self.mediaKind = mediaKind
+        self.onOpenDetail = onOpenDetail
+    }
+
+    private var activeFilter: MediaGridFilter {
+        model.makeMediaGridFilter(
+            kind: mediaKind,
+            includeHidden: includeHidden,
+            gpsFilter: gpsFilter,
+            placeID: nil,
+            query: debouncedQuery.isEmpty ? nil : debouncedQuery
+        )
+    }
+
+    private struct MetadataLoadKey: Equatable {
+        let filter: MediaGridFilter
+        let sort: MediaGridSort
+        let totalMedia: Int
+        let locatedMedia: Int
+        let folderCount: Int
+    }
+
+    private var metadataKey: MetadataLoadKey {
+        MetadataLoadKey(
+            filter: activeFilter,
+            sort: sort,
+            totalMedia: model.libraryStatus?.totalMedia ?? 0,
+            locatedMedia: model.libraryStatus?.locatedMedia ?? 0,
+            folderCount: model.folders.count
+        )
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            controlsRow
+            Divider().overlay(PostcardTheme.hairlineBorder)
+            gridBody
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .task(id: searchQuery) {
+            let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                debouncedQuery = ""
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            debouncedQuery = trimmed
+        }
+        .task(id: metadataKey) {
+            let next = await model.loadGridMetadata(filter: activeFilter, sort: sort)
+            guard !Task.isCancelled else { return }
+            metadata = next
+            hasLoadedOnce = true
+            reloadToken &+= 1
+            if next.totalCount == 0 {
+                selectedMediaID = nil
+                activeYear = nil
+            } else if activeYear == nil {
+                activeYear = next.yearOffsets.first?.year
+            }
+        }
+    }
+
+    // MARK: - Controls Row
+
+    private var controlsRow: some View {
+        HStack(spacing: 10) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    dateFilterButton
+
+                    Picker("Sort", selection: $sort) {
+                        Text("Newest first").tag(MediaGridSort.newestFirst)
+                        Text("Oldest first").tag(MediaGridSort.oldestFirst)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    .frame(width: 126)
+                    .help("Sort order")
+
+                    Toggle(isOn: $groupByDay) {
+                        Label("Group by day", systemImage: "calendar.day.timeline.left")
+                    }
+                    .toggleStyle(.button)
+                    .controlSize(.small)
+                    .help("Group items into day sections")
+
+                    Toggle(isOn: $includeHidden) {
+                        Label("Include hidden", systemImage: "eye.slash")
+                    }
+                    .toggleStyle(.button)
+                    .controlSize(.small)
+                    .help("Include hidden photos and videos")
+
+                    Picker("GPS", selection: $gpsFilter) {
+                        Text("All GPS").tag(GPSLocationFilter.all)
+                        Text("Real GPS").tag(GPSLocationFilter.realOnly)
+                        Text("With inferred").tag(GPSLocationFilter.withInferred)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    .frame(width: 124)
+                    .help("Filter by GPS availability")
+
+                    Divider()
+                        .frame(height: 18)
+
+                    HStack(spacing: 6) {
+                        Image(systemName: "photo")
+                            .font(.caption2)
+                            .foregroundStyle(PostcardTheme.secondaryInk)
+                        Slider(value: $thumbnailSide, in: 64...256)
+                            .frame(width: 96)
+                            .controlSize(.small)
+                            .help("Thumbnail size")
+                        Image(systemName: "photo")
+                            .font(.callout)
+                            .foregroundStyle(PostcardTheme.secondaryInk)
+                    }
+                }
+                .padding(.vertical, 1)
+            }
+
+            Text(matchCountLabel)
+                .font(.callout.weight(.medium))
+                .monospacedDigit()
+                .foregroundStyle(PostcardTheme.secondaryInk)
+                .fixedSize()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(PostcardTheme.topBarBackground.opacity(0.65))
+    }
+
+    private var dateFilterButton: some View {
+        Button {
+            showDateFilter.toggle()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "calendar")
+                Text(dateFilterTitle)
+            }
+            .font(.callout.weight(model.filter.isActive ? .semibold : .regular))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .foregroundStyle(model.filter.isActive ? PostcardTheme.activePillInk : PostcardTheme.primaryInk)
+            .background(
+                model.filter.isActive ? PostcardTheme.activePillFill : PostcardTheme.secondarySurface,
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(PostcardTheme.hairlineBorder, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $showDateFilter, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 8) {
+                FiltersView()
+                    .environment(model)
+            }
+            .padding(14)
+            .frame(width: 288)
+        }
+        .help("Filter by Year and Month")
+    }
+
+    private var dateFilterTitle: String {
+        guard model.filter.isActive else { return "Year / Month" }
+        var parts: [String] = []
+        if !model.filter.years.isEmpty {
+            let ys = model.filter.years.sorted()
+            if ys.count <= 2 {
+                parts.append(ys.map(String.init).joined(separator: ", "))
+            } else {
+                parts.append("\(ys.count) yrs")
+            }
+        }
+        if !model.filter.months.isEmpty {
+            parts.append("\(model.filter.months.count) mo")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private var matchCountLabel: String {
+        let count = metadata.totalCount
+        if !debouncedQuery.isEmpty || hasSecondaryFilters {
+            return count == 1 ? "1 match" : "\(count.formatted()) matches"
+        }
+        return count == 1 ? "1 item" : "\(count.formatted()) items"
+    }
+
+    private var hasSecondaryFilters: Bool {
+        model.filter.isActive || mediaKind != .all || gpsFilter != .all || includeHidden
+    }
+
+    // MARK: - Grid Body
+
+    @ViewBuilder
+    private var gridBody: some View {
+        if !hasLoadedOnce {
+            Color.clear
+        } else if metadata.totalCount == 0 {
+            emptyState
+        } else {
+            HStack(spacing: 0) {
+                PostcardCollectionView(
+                    model: model,
+                    filter: activeFilter,
+                    sort: sort,
+                    groupByDay: groupByDay,
+                    thumbnailSide: CGFloat(thumbnailSide),
+                    totalCount: metadata.totalCount,
+                    yearOffsets: metadata.yearOffsets,
+                    reloadToken: reloadToken,
+                    jumpRequest: jumpRequest,
+                    selectedMediaID: $selectedMediaID,
+                    activeYear: $activeYear,
+                    onOpenDetail: onOpenDetail
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if !metadata.yearOffsets.isEmpty {
+                    YearJumpRail(
+                        yearOffsets: metadata.yearOffsets,
+                        activeYear: activeYear
+                    ) { offset in
+                        jumpRequest = PostcardYearJumpRequest(targetIndex: offset.firstIndex)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var emptyState: some View {
+        if model.folders.isEmpty {
+            ContentUnavailableView {
+                Label("No Folders Added", systemImage: "photo.on.rectangle.angled")
+            } description: {
+                Text("Add a folder of travel photos and videos to build your Postcard library.")
+            } actions: {
+                Button("Add Folder…") { model.presentAddFolderPanel() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(PostcardTheme.routeAccent)
+            }
+        } else if (model.libraryStatus?.totalMedia ?? 0) == 0 {
+            ContentUnavailableView {
+                Label("Library Not Scanned Yet", systemImage: "externaldrive")
+            } description: {
+                Text("Scan your added folders to index photos and videos.")
+            } actions: {
+                Button("Scan All Folders") { model.startScan() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(PostcardTheme.routeAccent)
+                    .disabled(model.isScanning)
+            }
+        } else {
+            ContentUnavailableView {
+                Label("Nothing Matches", systemImage: "magnifyingglass")
+            } description: {
+                Text("Try clearing your search query or adjusting the Year / Month, GPS, or hidden filters.")
+            } actions: {
+                if hasSecondaryFilters {
+                    Button("Clear Filters") {
+                        model.filter = PlaceFilter()
+                        gpsFilter = .all
+                        includeHidden = false
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+        }
+    }
+}

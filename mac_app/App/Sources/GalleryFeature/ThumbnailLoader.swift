@@ -6,8 +6,8 @@ import ImageIO
 import QuickLookThumbnailing
 
 /// Wrapper so a decoded thumbnail can cross concurrency domains (NSImage is treated as immutable here).
-struct LoadedThumbnail: @unchecked Sendable {
-    let image: NSImage
+public struct LoadedThumbnail: @unchecked Sendable {
+    public let image: NSImage
 }
 
 private final class ThumbnailRequestBox: @unchecked Sendable {
@@ -35,8 +35,8 @@ private actor GenerationLimiter {
 }
 
 /// Memory + disk cached thumbnails using QuickLookThumbnailing.
-final class ThumbnailLoader: @unchecked Sendable {
-    static let shared = ThumbnailLoader()
+public final class ThumbnailLoader: @unchecked Sendable {
+    public static let shared = ThumbnailLoader()
 
     private let memory = NSCache<NSString, NSImage>()
     private let limiter = GenerationLimiter(limit: 3)
@@ -69,13 +69,13 @@ final class ThumbnailLoader: @unchecked Sendable {
     }
 
     /// Synchronous memory-cache lookup, safe to call from a view body or task start.
-    func cachedImage(path: String, size: Int64, pixels: Int) -> NSImage? {
+    public func cachedImage(path: String, size: Int64, pixels: Int) -> NSImage? {
         memory.object(forKey: Self.memoryKey(path: path, size: size, pixels: pixels))
     }
 
     /// Returns a thumbnail of about `pixels` x `pixels` (aspect-fit), or nil when it can't be made
     /// (file missing, unsupported, or the task was cancelled).
-    func thumbnail(path: String, size: Int64, pixels: Int) async -> LoadedThumbnail? {
+    public func thumbnail(path: String, size: Int64, pixels: Int) async -> LoadedThumbnail? {
         let memKey = Self.memoryKey(path: path, size: size, pixels: pixels)
         if let hit = memory.object(forKey: memKey) { return LoadedThumbnail(image: hit) }
         if Task.isCancelled { return nil }

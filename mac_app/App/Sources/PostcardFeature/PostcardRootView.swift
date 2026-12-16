@@ -45,10 +45,31 @@ public enum PostcardMediaFilter: String, CaseIterable, Identifiable, Sendable {
         case .videos: "Videos"
         }
     }
+
+    public var gridKindFilter: MediaKindFilter {
+        switch self {
+        case .all: .all
+        case .photos: .photos
+        case .videos: .videos
+        }
+    }
+}
+
+/// Route state for Screen 2 (Clip & Photo Detail) ready for Slice 3.
+public struct PostcardDetailRoute: Equatable, Sendable {
+    public var mediaID: Int64
+    public var contextIDs: [Int64]
+    public var sourceTitle: String
+
+    public init(mediaID: Int64, contextIDs: [Int64], sourceTitle: String) {
+        self.mediaID = mediaID
+        self.contextIDs = contextIDs
+        self.sourceTitle = sourceTitle
+    }
 }
 
 /// Full-bleed Postcard V2 workspace shell with compact top bar, mode switcher,
-/// shared sheets, and placeholder panels ready for Slices 2-5.
+/// shared sheets, and Screen 1-5 panels.
 public struct PostcardRootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -56,6 +77,7 @@ public struct PostcardRootView: View {
     @State private var mode: PostcardMode = .library
     @State private var mediaFilter: PostcardMediaFilter = .all
     @State private var searchQuery = ""
+    @State private var detailRoute: PostcardDetailRoute?
     @FocusState private var isSearchFocused: Bool
 
     public init() {}
@@ -119,7 +141,9 @@ public struct PostcardRootView: View {
     private var topBar: some View {
         HStack(spacing: 12) {
             Button {
-                // Navigation back stack is wired when Slice 3 adds ClipDetailView.
+                withAnimation(.ui(reduceMotion, 0.16)) {
+                    detailRoute = nil
+                }
             } label: {
                 Label("Back", systemImage: "chevron.left")
                     .labelStyle(.iconOnly)
@@ -127,8 +151,8 @@ public struct PostcardRootView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
-            .disabled(true)
-            .help("Back")
+            .disabled(detailRoute == nil)
+            .help(detailRoute == nil ? "Back" : "Back to \(detailRoute?.sourceTitle ?? "Library")")
 
             searchField
 
@@ -189,7 +213,10 @@ public struct PostcardRootView: View {
             ForEach(PostcardMode.allCases) { item in
                 let isSelected = mode == item
                 Button {
-                    withAnimation(.ui(reduceMotion, 0.16)) { mode = item }
+                    withAnimation(.ui(reduceMotion, 0.16)) {
+                        detailRoute = nil
+                        mode = item
+                    }
                 } label: {
                     Label(item.label, systemImage: item.systemImage)
                         .font(.callout.weight(isSelected ? .semibold : .regular))
@@ -242,88 +269,97 @@ public struct PostcardRootView: View {
         )
     }
 
-    // MARK: - Placeholder Panels (Slices 2-5)
+    // MARK: - Workspace Body
 
     @ViewBuilder
     private var workspaceBody: some View {
-        switch mode {
-        case .library:
-            PostcardPlaceholderPanel(
-                icon: "photo.on.rectangle.angled",
-                accent: PostcardTheme.activePillFill,
-                title: "Postcard Library",
-                subtitle: librarySubtitle,
-                details: libraryMetrics
-            ) {
-                HStack(spacing: 10) {
-                    Button("Add Folder…") { model.presentAddFolderPanel() }
-                        .buttonStyle(.borderedProminent)
-                        .tint(PostcardTheme.routeAccent)
-                    if !model.folders.isEmpty {
-                        Button("Scan All Folders") { model.startScan() }
-                            .buttonStyle(.bordered)
-                            .disabled(model.isScanning)
+        ZStack {
+            Group {
+                switch mode {
+                case .library:
+                    LibraryHomeView(
+                        searchQuery: searchQuery,
+                        mediaKind: mediaFilter.gridKindFilter
+                    ) { mediaID, contextIDs in
+                        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let source = trimmed.isEmpty ? "Library" : "Search"
+                        withAnimation(.ui(reduceMotion, 0.16)) {
+                            detailRoute = PostcardDetailRoute(
+                                mediaID: mediaID,
+                                contextIDs: contextIDs,
+                                sourceTitle: source
+                            )
+                        }
+                    }
+                case .map:
+                    PostcardPlaceholderPanel(
+                        icon: "map",
+                        accent: PostcardTheme.routeAccent,
+                        title: "Postcard Map",
+                        subtitle: "High-FPS clustered map and synced media drawer arrive in Slice 5.",
+                        details: [
+                            "\(model.filteredPlaces.count.formatted()) places in current filter",
+                            "\(model.places.count.formatted()) total places"
+                        ]
+                    ) {
+                        HStack(spacing: 10) {
+                            Button("Year Stats") { model.showStats = true }
+                                .buttonStyle(.bordered)
+                            Button("Year Recap") { model.showRecapPoster = true }
+                                .buttonStyle(.bordered)
+                        }
+                    }
+                case .trips:
+                    PostcardPlaceholderPanel(
+                        icon: "point.topleft.down.to.point.bottomright.curvepath",
+                        accent: PostcardTheme.favoriteAccent,
+                        title: "Trips & Place Pages",
+                        subtitle: "Day-colored routes, trip playback, and cross-year Place Pages arrive in Slice 5.",
+                        details: [
+                            "\(model.trips.count.formatted()) trips loaded",
+                            "\(model.availableYears.count.formatted()) years in library"
+                        ]
+                    ) {
+                        HStack(spacing: 10) {
+                            Button("Year Stats") { model.showStats = true }
+                                .buttonStyle(.bordered)
+                            Button("Year Recap") { model.showRecapPoster = true }
+                                .buttonStyle(.bordered)
+                        }
                     }
                 }
             }
-        case .map:
-            PostcardPlaceholderPanel(
-                icon: "map",
-                accent: PostcardTheme.routeAccent,
-                title: "Postcard Map",
-                subtitle: "High-FPS clustered map and synced media drawer arrive in Slice 5.",
-                details: [
-                    "\(model.filteredPlaces.count.formatted()) places in current filter",
-                    "\(model.places.count.formatted()) total places"
-                ]
-            ) {
-                HStack(spacing: 10) {
-                    Button("Year Stats") { model.showStats = true }
-                        .buttonStyle(.bordered)
-                    Button("Year Recap") { model.showRecapPoster = true }
-                        .buttonStyle(.bordered)
-                }
-            }
-        case .trips:
-            PostcardPlaceholderPanel(
-                icon: "point.topleft.down.to.point.bottomright.curvepath",
-                accent: PostcardTheme.favoriteAccent,
-                title: "Trips & Place Pages",
-                subtitle: "Day-colored routes, trip playback, and cross-year Place Pages arrive in Slice 5.",
-                details: [
-                    "\(model.trips.count.formatted()) trips loaded",
-                    "\(model.availableYears.count.formatted()) years in library"
-                ]
-            ) {
-                HStack(spacing: 10) {
-                    Button("Year Stats") { model.showStats = true }
-                        .buttonStyle(.bordered)
-                    Button("Year Recap") { model.showRecapPoster = true }
-                        .buttonStyle(.bordered)
-                }
+            .opacity(detailRoute == nil ? 1 : 0)
+            .allowsHitTesting(detailRoute == nil)
+
+            if let route = detailRoute {
+                detailPlaceholderPanel(route)
+                    .background(PostcardTheme.canvasBackground)
             }
         }
     }
 
-    private var librarySubtitle: String {
-        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty {
-            return "Slice 2 & 4 will display virtualized \(mediaFilter.label.lowercased()) results for “\(trimmed)”."
+    private func detailPlaceholderPanel(_ route: PostcardDetailRoute) -> some View {
+        let index = route.contextIDs.firstIndex(of: route.mediaID).map { $0 + 1 }
+        let breadcrumb = index.map { "\(route.sourceTitle) · \($0) of \(route.contextIDs.count)" } ?? route.sourceTitle
+        return PostcardPlaceholderPanel(
+            icon: "photo.artframe",
+            accent: PostcardTheme.activePillFill,
+            title: "Clip & Photo Detail",
+            subtitle: "Inline player, matched-moment ticks, related strips, and inspector arrive in Slice 3.",
+            details: [
+                breadcrumb,
+                "Media ID #\(route.mediaID)"
+            ]
+        ) {
+            Button {
+                withAnimation(.ui(reduceMotion, 0.16)) { detailRoute = nil }
+            } label: {
+                Label("Back to \(route.sourceTitle)", systemImage: "chevron.left")
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(PostcardTheme.routeAccent)
         }
-        return "Virtualized chronological grid, year jump rail, and Quick Look arrive in Slice 2."
-    }
-
-    private var libraryMetrics: [String] {
-        var items: [String] = []
-        if let status = model.libraryStatus {
-            items.append("\(status.totalMedia.formatted()) media files")
-            items.append("\(status.locatedMedia.formatted()) with location")
-            items.append("\(status.folders.count.formatted()) folders")
-        } else {
-            items.append("\(model.folders.count.formatted()) folders")
-        }
-        items.append("Filter: \(mediaFilter.label)")
-        return items
     }
 }
 
