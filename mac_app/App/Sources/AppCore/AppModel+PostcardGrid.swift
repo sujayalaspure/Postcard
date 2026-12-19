@@ -563,6 +563,79 @@ extension AppModel {
         }.value
     }
 
+    // MARK: - Search Placeholder Hints
+
+    /// Builds up to ~13 search hints from the library itself: a distinctive picture tag at each top
+    /// place, the commonest scene paired with each top action, and top sound labels. Every hint is a
+    /// literal query (all words appear in `media_fts`), so typing it returns results.
+    public func loadSearchHints() async -> [String] {
+        guard let queries else { return [] }
+        return await Task.detached(priority: .utility) {
+            let generic = "'person','man','woman','people','trees','sky','glasses','sunglasses','clouds','cloudy sky','speech','standing','smiling','posing','sitting','holding','looking','wind_noise_microphone','music','chatter','walking','road'"
+            let tagOK = "t.is_hidden = 0 AND t.label NOT IN (\(generic))"
+            guard let res = try? queries.readOnlySQL(
+                """
+                WITH top_places AS (
+                  SELECT name FROM places WHERE name IS NOT NULL
+                  GROUP BY name ORDER BY SUM(media_count) DESC LIMIT 7
+                ),
+                place_tags AS (
+                  SELECT 'place' AS kind, p.name AS key, t.label AS label,
+                         ROW_NUMBER() OVER (PARTITION BY p.name ORDER BY COUNT(*) DESC) AS rn
+                  FROM media m JOIN places p ON p.id = m.place_id JOIN media_tags t ON t.media_id = m.id
+                  WHERE p.name IN (SELECT name FROM top_places) AND t.group_kind = 'picture' AND \(tagOK)
+                  GROUP BY p.name, t.label
+                ),
+                top_actions AS (
+                  SELECT t.label FROM media_tags t WHERE t.group_kind = 'action' AND \(tagOK)
+                  GROUP BY t.label ORDER BY COUNT(*) DESC LIMIT 4
+                ),
+                action_tags AS (
+                  SELECT 'action' AS kind, a.label AS key, t.label AS label,
+                         ROW_NUMBER() OVER (PARTITION BY a.label ORDER BY COUNT(*) DESC) AS rn
+                  FROM media_tags a JOIN media_tags t ON t.media_id = a.media_id AND t.group_kind = 'picture' AND \(tagOK)
+                  WHERE a.group_kind = 'action' AND a.label IN (SELECT label FROM top_actions)
+                  GROUP BY a.label, t.label
+                ),
+                sounds AS (
+                  SELECT 'sound' AS kind, '' AS key, t.label AS label,
+                         ROW_NUMBER() OVER (ORDER BY COUNT(*) DESC) AS rn
+                  FROM media_tags t WHERE t.group_kind = 'sound' AND \(tagOK)
+                  GROUP BY t.label
+                )
+                SELECT kind, key, label, rn FROM place_tags WHERE rn <= 6
+                UNION ALL SELECT kind, key, label, rn FROM action_tags WHERE rn <= 6
+                UNION ALL SELECT kind, key, label, rn FROM sounds WHERE rn <= 3
+                ORDER BY 1, 2, 4
+                """,
+                limit: 200
+            ) else { return [] }
+            return Self.pickSearchHints(res.rows)
+        }.value
+    }
+
+    /// Picks one hint per place/action key, preferring a tag label not used by an earlier hint.
+    nonisolated static func pickSearchHints(_ rows: [[String?]]) -> [String] {
+        var usedLabels = Set<String>()
+        var pending: [String: [(String, String)]] = [:]
+        var order: [String] = []
+        var hints: [String] = []
+        for row in rows where row.count >= 3 {
+            guard let kind = row[0], let key = row[1], let label = row[2]?.replacingOccurrences(of: "_", with: " ") else { continue }
+            if kind == "sound" { hints.append(label); continue }
+            let id = kind + "|" + key
+            if pending[id] == nil { order.append(id) }
+            pending[id, default: []].append((key, label))
+        }
+        for id in order {
+            let options = pending[id] ?? []
+            guard let pick = options.first(where: { !usedLabels.contains($0.1) }) ?? options.first else { continue }
+            usedLabels.insert(pick.1)
+            hints.append(id.hasPrefix("place|") ? "\(pick.1) \(pick.0)" : "\(pick.0) \(pick.1)")
+        }
+        return hints.shuffled()
+    }
+
     /// Resolves the active MobileCLIP model ID (preferring `mobileclip2-s2`, falling back to `s0`).
     public nonisolated static func activeClipModelID() -> String {
         if let located = try? ClipModelFiles.locate() {

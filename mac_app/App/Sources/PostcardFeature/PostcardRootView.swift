@@ -84,6 +84,8 @@ public struct PostcardRootView: View {
     @State private var mode: PostcardMode = .library
     @State private var mediaFilter: PostcardMediaFilter = .all
     @State private var searchQuery = ""
+    @State private var searchHints: [String] = []
+    @State private var searchHintIndex = 0
     /// `searchQuery` after 300 ms of no typing; clearing applies immediately.
     @State private var committedQuery = ""
     @State private var detailRoute: PostcardDetailRoute?
@@ -266,15 +268,46 @@ public struct PostcardRootView: View {
         .background(PostcardTheme.topBarBackground)
     }
 
+    private var searchPlaceholder: String {
+        guard !searchHints.isEmpty else { return "What are you searching for?" }
+        return "Try \u{201C}\(searchHints[searchHintIndex % searchHints.count])\u{201D}"
+    }
+
+    /// Rotates the placeholder through hints built from the library every 5 s; retries the load while the library is still empty.
+    private func rotateSearchHints() async {
+        while !Task.isCancelled {
+            if searchHints.isEmpty { searchHints = await model.loadSearchHints() }
+            try? await Task.sleep(for: .seconds(5))
+            if searchQuery.isEmpty { withAnimation(.easeInOut(duration: 0.45)) { searchHintIndex += 1 } }
+        }
+    }
+
     private var searchField: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(PostcardTheme.secondaryInk)
                 .font(.title3)
-            TextField("What are you searching for?", text: $searchQuery)
+            // Own placeholder overlay: a TextField prompt can't animate between hints.
+            TextField("", text: $searchQuery)
                 .textFieldStyle(.plain)
                 .font(.title2)
                 .focused($isSearchFocused)
+                .accessibilityLabel(searchPlaceholder)
+                .background(alignment: .leading) {
+                    if searchQuery.isEmpty {
+                        Text(searchPlaceholder)
+                            .font(.title2)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .id(searchPlaceholder)
+                            .transition(reduceMotion ? .opacity : .asymmetric(
+                                insertion: .move(edge: .bottom).combined(with: .opacity),
+                                removal: .move(edge: .top).combined(with: .opacity)
+                            ))
+                            .allowsHitTesting(false)
+                    }
+                }
+                .clipped()
                 .frame(minWidth: 280, idealWidth: 460, maxWidth: .infinity)
             if !searchQuery.isEmpty {
                 Button {
@@ -298,6 +331,7 @@ public struct PostcardRootView: View {
                     lineWidth: isSearchFocused ? 1.5 : 1
                 )
         )
+        .task { await rotateSearchHints() }
     }
 
     private var modeSwitcher: some View {
