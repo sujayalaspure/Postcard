@@ -1,6 +1,6 @@
 # Travel Location Extractor: database schema
 
-File: `~/Library/Application Support/Travel Location Extractor/library.sqlite` (SQLite, WAL mode).
+File: `~/Library/Application Support/Postcard/library.sqlite` (SQLite, WAL mode).
 Schema version: `PRAGMA user_version` (currently **4**). It changes only through numbered migrations.
 Open it read-only; the app is the only writer. Column names are plain snake_case.
 

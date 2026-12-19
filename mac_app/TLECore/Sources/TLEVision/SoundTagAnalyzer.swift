@@ -25,17 +25,18 @@ public struct SoundTagAnalyzer: Sendable {
     }
 
     public func analyze(url: URL) async throws -> [SceneTag] {
+        guard let samples = try await decodeSamples(url: url) else { return [] }
+        return try await analyze(samples: samples)
+    }
+
+    public static let sampleRate = 16_000.0
+
+    /// Decodes the first `maxDurationSec` of the first audio track as 16 kHz mono Float32,
+    /// or `nil` when there is no audio track. One read feeds both sound tags and speech.
+    public func decodeSamples(url: URL) async throws -> [Float]? {
         let asset = AVURLAsset(url: url)
         let audioTracks = try await asset.loadTracks(withMediaType: .audio)
-        guard let audioTrack = audioTracks.first else { return [] }
-
-        let sampleRate = 16_000.0
-        guard let pcmFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32,
-                                            sampleRate: sampleRate,
-                                            channels: 1,
-                                            interleaved: false) else {
-            return []
-        }
+        guard let audioTrack = audioTracks.first else { return nil }
 
         let reader = try AVAssetReader(asset: asset)
         if maxDurationSec > 0 && maxDurationSec.isFinite,
@@ -48,7 +49,7 @@ public struct SoundTagAnalyzer: Sendable {
         }
         let outputSettings: [String: Any] = [
             AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: sampleRate,
+            AVSampleRateKey: Self.sampleRate,
             AVNumberOfChannelsKey: 1,
             AVLinearPCMBitDepthKey: 32,
             AVLinearPCMIsFloatKey: true,
@@ -57,10 +58,51 @@ public struct SoundTagAnalyzer: Sendable {
         ]
         let output = AVAssetReaderTrackOutput(track: audioTrack, outputSettings: outputSettings)
         output.alwaysCopiesSampleData = false
-        guard reader.canAdd(output) else { return [] }
+        guard reader.canAdd(output) else { return nil }
         reader.add(output)
         guard reader.startReading() else {
             if let error = reader.error { throw error }
+            return nil
+        }
+
+        var samples: [Float] = []
+        samples.reserveCapacity(Int(Self.sampleRate * min(maxDurationSec > 0 ? maxDurationSec : 120, 600)))
+        while reader.status == .reading {
+            try Task.checkCancellation()
+            guard let sampleBuffer = output.copyNextSampleBuffer() else { break }
+            let numSamples = CMSampleBufferGetNumSamples(sampleBuffer)
+            guard numSamples > 0,
+                  let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else {
+                continue
+            }
+            let count = min(numSamples, CMBlockBufferGetDataLength(blockBuffer) / MemoryLayout<Float>.size)
+            guard count > 0 else { continue }
+            let start = samples.count
+            samples.append(contentsOf: repeatElement(0, count: count))
+            let status = samples.withUnsafeMutableBufferPointer { buf in
+                CMBlockBufferCopyDataBytes(
+                    blockBuffer,
+                    atOffset: 0,
+                    dataLength: count * MemoryLayout<Float>.size,
+                    destination: buf.baseAddress! + start
+                )
+            }
+            if status != kCMBlockBufferNoErr { samples.removeLast(count) }
+        }
+
+        if reader.status == .failed, let error = reader.error {
+            throw error
+        }
+        return samples
+    }
+
+    /// Classifies ambient sounds in 16 kHz mono samples from `decodeSamples(url:)`.
+    public func analyze(samples: [Float]) async throws -> [SceneTag] {
+        guard !samples.isEmpty,
+              let pcmFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32,
+                                            sampleRate: Self.sampleRate,
+                                            channels: 1,
+                                            interleaved: false) else {
             return []
         }
 
@@ -76,36 +118,16 @@ public struct SoundTagAnalyzer: Sendable {
             return []
         }
 
-        var framePosition: AVAudioFramePosition = 0
-        while reader.status == .reading {
+        var offset = 0
+        while offset < samples.count {
             try Task.checkCancellation()
-            guard let sampleBuffer = output.copyNextSampleBuffer() else { break }
-            let numSamples = CMSampleBufferGetNumSamples(sampleBuffer)
-            guard numSamples > 0,
-                  let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else {
-                continue
+            let count = min(chunkSize, samples.count - offset)
+            samples.withUnsafeBufferPointer { src in
+                chunkChannel.update(from: src.baseAddress! + offset, count: count)
             }
-            let byteCount = CMBlockBufferGetDataLength(blockBuffer)
-            let availableSamples = min(numSamples, byteCount / MemoryLayout<Float>.size)
-            var offsetSamples = 0
-            while offsetSamples < availableSamples {
-                let count = min(chunkSize, availableSamples - offsetSamples)
-                let copyStatus = CMBlockBufferCopyDataBytes(
-                    blockBuffer,
-                    atOffset: offsetSamples * MemoryLayout<Float>.size,
-                    dataLength: count * MemoryLayout<Float>.size,
-                    destination: chunkChannel
-                )
-                guard copyStatus == kCMBlockBufferNoErr else { break }
-                chunkBuffer.frameLength = AVAudioFrameCount(count)
-                streamAnalyzer.analyze(chunkBuffer, atAudioFramePosition: framePosition)
-                framePosition += AVAudioFramePosition(count)
-                offsetSamples += count
-            }
-        }
-
-        if reader.status == .failed, let error = reader.error {
-            throw error
+            chunkBuffer.frameLength = AVAudioFrameCount(count)
+            streamAnalyzer.analyze(chunkBuffer, atAudioFramePosition: AVAudioFramePosition(offset))
+            offset += count
         }
 
         streamAnalyzer.completeAnalysis()

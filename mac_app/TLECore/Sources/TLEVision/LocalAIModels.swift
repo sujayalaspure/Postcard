@@ -81,7 +81,8 @@ public protocol VLMStoryGenerating: Sendable {
 public protocol SpeechTranscribing: Sendable {
     var modelID: String { get }
     func load() async throws
-    func transcribe(audioURL: URL) async throws -> String?
+    /// `samples` are 16 kHz mono Float32, as `SoundTagAnalyzer.decodeSamples(url:)` returns.
+    func transcribe(samples: [Float]) async throws -> String?
     func unload() async
 }
 
@@ -137,7 +138,7 @@ public struct PostcardModelManager: Sendable {
             create: false
         )) ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         return support
-            .appendingPathComponent("Travel Location Extractor", isDirectory: true)
+            .appendingPathComponent("Postcard", isDirectory: true)
             .appendingPathComponent("Models", isDirectory: true)
     }
 
@@ -265,11 +266,74 @@ public struct PostcardModelManager: Sendable {
 
 // MARK: - Conditional Concrete Adapters (MLXVLM / WhisperKit)
 
-#if canImport(MLXVLM) && canImport(MLXLMCommon) && canImport(MLX)
+#if canImport(MLXVLM) && canImport(MLXLMCommon) && canImport(MLX) && canImport(WhisperKit)
 import CoreImage
 import MLX
 import MLXLMCommon
 import MLXVLM
+import WhisperKit
+
+private struct LocalQwenTokenizer: MLXLMCommon.Tokenizer {
+    let wrapper: TokenizerWrapper
+
+    func encode(text: String, addSpecialTokens: Bool) -> [Int] {
+        wrapper.encode(text: text, addSpecialTokens: addSpecialTokens)
+    }
+
+    func decode(tokenIds: [Int], skipSpecialTokens: Bool) -> String {
+        wrapper.decode(tokens: tokenIds, skipSpecialTokens: skipSpecialTokens)
+    }
+
+    func convertTokenToId(_ token: String) -> Int? {
+        wrapper.convertTokenToId(token)
+    }
+
+    func convertIdToToken(_ id: Int) -> String? {
+        wrapper.convertIdToToken(id)
+    }
+
+    var bosToken: String? { wrapper.bosToken }
+    var eosToken: String? { wrapper.eosToken }
+    var unknownToken: String? { wrapper.unknownToken }
+
+    func applyChatTemplate(
+        messages: [[String: any Sendable]],
+        tools: [[String: any Sendable]]?,
+        additionalContext: [String: any Sendable]?
+    ) throws -> [Int] {
+        var formatted = ""
+        for message in messages {
+            let role = (message["role"] as? String) ?? "user"
+            formatted += "<|im_start|>\(role)\n"
+            if let text = message["content"] as? String {
+                formatted += text
+            } else if let parts = message["content"] as? [[String: String]] {
+                for part in parts {
+                    switch part["type"] {
+                    case "image":
+                        formatted += "<|vision_start|><|image_pad|><|vision_end|>"
+                    case "video":
+                        formatted += "<|vision_start|><|video_pad|><|vision_end|>"
+                    case "text":
+                        formatted += part["text"] ?? ""
+                    default:
+                        if let text = part["text"] { formatted += text }
+                    }
+                }
+            }
+            formatted += "<|im_end|>\n"
+        }
+        formatted += "<|im_start|>assistant\n"
+        return encode(text: formatted, addSpecialTokens: false)
+    }
+}
+
+private struct LocalTokenizerLoader: TokenizerLoader {
+    func load(from directory: URL) async throws -> any MLXLMCommon.Tokenizer {
+        let wrapper = try await AutoTokenizerWrapper.from(modelFolder: directory, strict: false)
+        return LocalQwenTokenizer(wrapper: wrapper)
+    }
+}
 
 public actor MLXVLMEngine: VLMStoryGenerating {
     public nonisolated let modelID: String
@@ -285,8 +349,18 @@ public actor MLXVLMEngine: VLMStoryGenerating {
         guard PostcardModelManager.directoryHasFiles(at: modelDirectory) else {
             throw LocalAIModelError.unavailable("VLM model files missing at \(modelDirectory.path)")
         }
-        let configuration = ModelConfiguration(directory: modelDirectory)
-        container = try await VLMModelFactory.shared.loadContainer(configuration: configuration)
+        do {
+            container = try await VLMModelFactory.shared.loadContainer(
+                from: modelDirectory,
+                using: LocalTokenizerLoader()
+            )
+        } catch let error as CancellationError {
+            throw error
+        } catch let error as LocalAIModelError {
+            throw error
+        } catch {
+            throw LocalAIModelError.loadFailed("Failed to load VLM at \(modelDirectory.path): \(error.localizedDescription)")
+        }
     }
 
     public func describe(collage: CGImage, kind: MediaKind, fileName: String) async throws -> VLMStoryResult {
@@ -300,22 +374,37 @@ public actor MLXVLMEngine: VLMStoryGenerating {
         {"story": "<1-2 concise sentences describing action and setting>", "actions": ["verb_or_activity"], "objects": ["visible_subject_or_object"]}
         """
         let ciImage = CIImage(cgImage: collage)
-        let input = UserInput(prompt: prompt, images: [.ciImage(ciImage)])
-        let outputText = try await container.perform { context in
-            let prepared = try await context.processor.prepare(input: input)
-            let result = try MLXLMCommon.generate(
-                input: prepared,
-                parameters: GenerateParameters(maxTokens: 180, temperature: 0.2),
-                context: context
-            ) { _ in .more }
-            return result.output
+        do {
+            let outputText = try await container.perform { context in
+                let input = UserInput(prompt: prompt, images: [.ciImage(ciImage)])
+                let prepared = try await context.processor.prepare(input: input)
+                let stream = try MLXLMCommon.generate(
+                    input: prepared,
+                    parameters: GenerateParameters(maxTokens: 180, temperature: 0.2),
+                    context: context
+                )
+                var text = ""
+                for await generation in stream {
+                    try Task.checkCancellation()
+                    if case .chunk(let chunk) = generation {
+                        text += chunk
+                    }
+                }
+                return text
+            }
+            return VLMStoryResult.parse(jsonOrText: outputText)
+        } catch let error as CancellationError {
+            throw error
+        } catch let error as LocalAIModelError {
+            throw error
+        } catch {
+            throw LocalAIModelError.inferenceFailed("VLM inference failed: \(error.localizedDescription)")
         }
-        return VLMStoryResult.parse(jsonOrText: outputText)
     }
 
     public func unload() async {
         container = nil
-        MLX.GPU.clearCache()
+        MLX.Memory.clearCache()
     }
 }
 #else
@@ -356,15 +445,23 @@ public actor WhisperKitTranscriber: SpeechTranscribing {
             throw LocalAIModelError.unavailable("WhisperKit model files missing at \(modelFolder.path)")
         }
         let config = WhisperKitConfig(modelFolder: modelFolder.path, verbose: false, load: true, download: false)
-        pipe = try await WhisperKit(config)
+        do {
+            pipe = try await WhisperKit(config)
+        } catch let error as CancellationError {
+            throw error
+        } catch let error as LocalAIModelError {
+            throw error
+        } catch {
+            throw LocalAIModelError.loadFailed("Failed to load WhisperKit at \(modelFolder.path): \(error.localizedDescription)")
+        }
     }
 
-    public func transcribe(audioURL: URL) async throws -> String? {
+    public func transcribe(samples: [Float]) async throws -> String? {
         if pipe == nil { try await load() }
         guard let pipe else {
             throw LocalAIModelError.loadFailed("Failed to initialize WhisperKit")
         }
-        let results = try await pipe.transcribe(audioPath: audioURL.path)
+        let results = try await pipe.transcribe(audioArray: samples)
         let text = results.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? nil : text
     }
@@ -386,7 +483,7 @@ public actor WhisperKitTranscriber: SpeechTranscribing {
         throw LocalAIModelError.unavailable("WhisperKit SwiftPM package is not linked in this build.")
     }
 
-    public func transcribe(audioURL: URL) async throws -> String? {
+    public func transcribe(samples: [Float]) async throws -> String? {
         throw LocalAIModelError.unavailable("WhisperKit SwiftPM package is not linked in this build.")
     }
 

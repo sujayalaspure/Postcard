@@ -37,7 +37,7 @@ public struct AboutView: View {
         VStack(spacing: 10) {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable().frame(width: 80, height: 80)
-            Text("Travel Location Extractor").font(.title2.weight(.semibold))
+            Text("Postcard").font(.title2.weight(.semibold))
             Text("Version \(Credits.version)").font(.caption).foregroundStyle(.secondary)
             Text("Your year of travel on a map, from your own photos and videos. Everything stays on this Mac.")
                 .font(.callout).foregroundStyle(.secondary)
@@ -173,7 +173,7 @@ enum FAQ {
         FAQItem(section: "Privacy", question: "Do I need to sign in or create an account?",
                 answer: "No. There is no sign-in of any kind."),
         FAQItem(section: "Privacy", question: "Where is my data stored?",
-                answer: "Your library (folders, places, dates, coordinates, notes, trip names and the search index) is in ~/Library/Application Support/Travel Location Extractor/library.sqlite. Thumbnails and the compiled search model are in ~/Library/Caches/Travel Location Extractor. Nothing is stored anywhere else."),
+                answer: "Your library (folders, places, dates, coordinates, notes, trip names and the search index) is in ~/Library/Application Support/Postcard/library.sqlite. Thumbnails and the compiled search model are in ~/Library/Caches/Postcard. Nothing is stored anywhere else."),
         FAQItem(section: "Privacy", question: "Is my location history sensitive? How is it protected?",
                 answer: "Yes: the library shows where you were and when. It stays on your Mac and is protected by your macOS user account (and by FileVault, if it's on). It isn't encrypted separately, so anyone who can log in to your Mac account could open it. Be careful when sharing an exported library file or a recap poster, since they contain places and dates."),
         FAQItem(section: "Privacy", question: "Does the app recognise faces?",
@@ -215,7 +215,7 @@ enum FAQ {
         FAQItem(section: "Your files & data", question: "Why does it ask for the microphone?",
                 answer: "Only for dictating notes with the mic button. The microphone is used only while you dictate, and audio isn't saved."),
         FAQItem(section: "Your files & data", question: "How do I delete all my data?",
-                answer: "Quit the app, then delete the folder ~/Library/Application Support/Travel Location Extractor and ~/Library/Caches/Travel Location Extractor. That removes the library, search index, notes and thumbnails. Your photos and videos are not affected."),
+                answer: "Quit the app, then delete the folder ~/Library/Application Support/Postcard and ~/Library/Caches/Postcard. That removes the library, search index, notes and thumbnails. Your photos and videos are not affected."),
         FAQItem(section: "Your files & data", question: "What's in an exported library file?",
                 answer: "File paths, dates, coordinates, place names, notes and trip names (not the photos). Treat it as private: anyone with the file can see where and when you travelled."),
         FAQItem(section: "Your files & data", question: "What happens when a drive is unplugged?",

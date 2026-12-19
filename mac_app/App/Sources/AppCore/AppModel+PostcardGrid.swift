@@ -366,7 +366,11 @@ extension AppModel {
         }
 
         let hitIDs = hits.map(\.mediaID)
-        var rows = await loadMediaRows(ids: hitIDs)
+        let loaded = await loadMediaRows(ids: hitIDs)
+        // Hide results whose drive isn't connected.
+        var rows = await Task.detached(priority: .userInitiated) {
+            loaded.filter { FileManager.default.fileExists(atPath: $0.path) }
+        }.value
         switch sort {
         case .bestMatch:
             break
@@ -579,7 +583,7 @@ extension AppModel {
                 create: false
             )) ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
             let modelsRoot = appSupport
-                .appendingPathComponent("Travel Location Extractor", isDirectory: true)
+                .appendingPathComponent("Postcard", isDirectory: true)
                 .appendingPathComponent("Models", isDirectory: true)
 
             // 1. MobileCLIP (preferring MobileCLIP2-S2, falling back to S0)

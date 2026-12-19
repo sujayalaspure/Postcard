@@ -758,10 +758,58 @@ public struct PostcardMKMapView: NSViewRepresentable {
     }
 }
 
+// MARK: - Two-finger zoom
+
+/// Two-finger scroll zooms around the cursor (pinch still works); dragging pans, which is what a
+/// three-finger drag sends when macOS "Three-finger drag" is on.
+public final class PostcardZoomMapView: MKMapView {
+    /// Remaining zoom (natural log of the distance factor) still to apply, eased in once per frame.
+    private var pendingLogZoom = 0.0
+    private var anchorPoint = CGPoint.zero
+    private var link: CADisplayLink?
+
+    public override func scrollWheel(with event: NSEvent) {
+        guard event.momentumPhase.isEmpty else { return }
+        let dy = Double(event.scrollingDeltaY)
+        guard dy != 0 else { return }
+        pendingLogZoom -= dy * (event.hasPreciseScrollingDeltas ? 0.012 : 0.06)
+        anchorPoint = convert(event.locationInWindow, from: nil)
+        if link == nil {
+            let l = displayLink(target: self, selector: #selector(step(_:)))
+            l.add(to: .main, forMode: .common)
+            link = l
+        }
+    }
+
+    @objc private func step(_ displayLink: CADisplayLink) {
+        var part = pendingLogZoom * 0.35
+        if abs(pendingLogZoom) < 1e-4 { part = pendingLogZoom }
+        pendingLogZoom -= part
+        if part != 0 { applyZoom(exp(part)) }
+        if pendingLogZoom == 0 {
+            displayLink.invalidate()
+            link = nil
+        }
+    }
+
+    /// Scales the camera distance and keeps the point under the cursor fixed.
+    private func applyZoom(_ factor: Double) {
+        guard let cam = camera.copy() as? MKMapCamera else { return }
+        let anchor = convert(anchorPoint, toCoordinateFrom: self)
+        let distance = min(max(cam.centerCoordinateDistance * factor, 150), 3.0e7)
+        let f = distance / cam.centerCoordinateDistance
+        let lat = anchor.latitude + (cam.centerCoordinate.latitude - anchor.latitude) * f
+        let lon = anchor.longitude + (cam.centerCoordinate.longitude - anchor.longitude) * f
+        cam.centerCoordinate = CLLocationCoordinate2D(latitude: min(max(lat, -85), 85), longitude: min(max(lon, -179.9), 179.9))
+        cam.centerCoordinateDistance = distance
+        setCamera(cam, animated: false)
+    }
+}
+
 // MARK: - Host View & Select Zone Overlay
 
 public final class PostcardMapHostView: NSView {
-    let mapView = MKMapView()
+    let mapView = PostcardZoomMapView()
     let zoneOverlay = ZoneDragOverlayView()
 
     override init(frame frameRect: NSRect) {
@@ -1060,10 +1108,14 @@ extension PostcardMKMapView {
             }
 
             // Handle explicit zoom requests.
-            if let req = newParent.zoomRequest, req.idKey != lastHandledZoomKey {
-                lastHandledZoomKey = req.idKey
-                applyZoomRequest(req)
-                DispatchQueue.main.async { newParent.onConsumeZoomRequest() }
+            if let req = newParent.zoomRequest {
+                if req.idKey != lastHandledZoomKey {
+                    lastHandledZoomKey = req.idKey
+                    applyZoomRequest(req)
+                    DispatchQueue.main.async { newParent.onConsumeZoomRequest() }
+                }
+            } else {
+                lastHandledZoomKey = nil  // so pressing Fit again (same key) still works
             }
 
             // Sync annotations according to current zoom tier.
@@ -1192,6 +1244,12 @@ extension PostcardMKMapView {
             let maxCount = max(places.max(by: { $0.mediaCount < $1.mediaCount })?.mediaCount ?? 1, 1)
             let focusedIDs = parent.showRoute ? parent.focusedTrip?.placeIDs : nil
             let targetIDs = Set(places.map(\.id))
+
+            // Style switch changes clustering, which MapKit only picks up on re-add.
+            if let anyExisting = placeAnnotationsByID.values.first, anyExisting.markerStyle != parent.markerStyle {
+                mapView.removeAnnotations(Array(placeAnnotationsByID.values))
+                placeAnnotationsByID.removeAll()
+            }
 
             // Remove deleted/filtered-out places.
             let toRemove = placeAnnotationsByID.filter { !targetIDs.contains($0.key) }
@@ -1366,7 +1424,7 @@ extension PostcardMKMapView {
                         nextOverlays.append(casing)
 
                         let line = StyledRoutePolyline(coordinates: &coords, count: coords.count)
-                        line.strokeColor = PostcardTripStyle.dayNSColor(dayIndex: seg.dayIndex)
+                        line.strokeColor = PostcardTripStyle.nsColor(trip)
                         line.lineWidth = dim ? 1.8 : 3.2
                         line.strokeAlpha = dim ? 0.32 : 0.92
                         nextOverlays.append(line)
@@ -1414,7 +1472,7 @@ extension PostcardMKMapView {
                             nextOverlays.append(casing)
 
                             let line = StyledRoutePolyline(coordinates: &coords, count: coords.count)
-                            line.strokeColor = PostcardTripStyle.dayNSColor(dayIndex: seg.dayIndex)
+                            line.strokeColor = PostcardTripStyle.nsColor(focused)
                             line.lineWidth = 4.5
                             line.strokeAlpha = 1.0
                             nextOverlays.append(line)
@@ -1573,7 +1631,8 @@ extension PostcardMKMapView {
                     annotation: placeAnn,
                     reuseIdentifier: PlaceMarkerAnnotationView.reuseIdentifier
                 )
-                view.clusteringIdentifier = "postcard.place"
+                // Dots view shows every place like V1, so no clustering.
+                view.clusteringIdentifier = placeAnn.markerStyle == .dots ? nil : "postcard.place"
                 view.configure(with: placeAnn)
                 return view
             }
@@ -1640,6 +1699,12 @@ extension PostcardMKMapView {
                 parent.onSelectPlace(placeAnn.place)
             } else if let mediaAnn = ann as? MediaMapAnnotation {
                 parent.onSelectMediaMarker(mediaAnn.point)
+            } else if let stopAnn = ann as? StopBadgeAnnotation {
+                // Trip stop badges sit on top of the place pins; tapping one opens that place's panel.
+                if let place = parent.places.first(where: { $0.id == stopAnn.stopID }) {
+                    parent.onSelectPlace(place)
+                }
+                mapView.deselectAnnotation(stopAnn, animated: false)
             }
         }
 
@@ -1766,9 +1831,26 @@ private final class PlaceMarkerAnnotationView: MKAnnotationView {
         alphaValue = ann.isFocused ? 1.0 : 0.42
         let count = ann.gpsBreakdown.totalCount > 0 ? ann.gpsBreakdown.totalCount : ann.place.mediaCount
         let isInferred = ann.gpsBreakdown.isAllInferred
-        let hasInferred = ann.gpsBreakdown.hasInferred
 
-        if let cover = ann.coverPath, ann.markerStyle == .pins {
+        if ann.markerStyle == .dots {
+            // V1-style dot: small circle, area scales with media count, no label.
+            currentCoverPath = nil
+            imageView.isHidden = true
+            countLabel.isHidden = true
+            inferredRing.isHidden = true
+            inferredBadge.isHidden = true
+            dotView.isHidden = false
+            let t = sqrt(Double(max(count, 1)) / Double(max(ann.maxCount, 1)))
+            let size = CGFloat(8 + 18 * t) * (ann.isSelectedPlace ? 1.3 : 1)
+            let origin = (46 - size) / 2
+            dotView.frame = NSRect(x: origin, y: origin, width: size, height: size)
+            dotView.layer?.cornerRadius = size / 2
+            dotView.layer?.backgroundColor = (ann.isSelectedPlace ? NSColor.systemRed : NSColor.systemBlue)
+                .withAlphaComponent(0.65).cgColor
+            dotView.layer?.borderColor = NSColor.white.withAlphaComponent(0.9).cgColor
+            dotView.layer?.borderWidth = ann.isSelectedPlace ? 2 : 1
+            displayPriority = .required
+        } else if let cover = ann.coverPath, ann.markerStyle == .pins {
             dotView.isHidden = true
             countLabel.isHidden = true
             imageView.isHidden = false
@@ -1777,8 +1859,8 @@ private final class PlaceMarkerAnnotationView: MKAnnotationView {
 
             let ringPath = CGPath(ellipseIn: NSRect(x: 2, y: 2, width: 42, height: 42), transform: nil)
             inferredRing.path = ringPath
-            inferredRing.isHidden = !hasInferred
-            inferredBadge.isHidden = !hasInferred
+            inferredRing.isHidden = true  // inferred ring and ? badge removed from map markers
+            inferredBadge.isHidden = true
 
             if currentCoverPath != cover || imageView.image == nil {
                 currentCoverPath = cover
@@ -1818,8 +1900,8 @@ private final class PlaceMarkerAnnotationView: MKAnnotationView {
 
             let ringInset = origin - 2.5
             inferredRing.path = CGPath(ellipseIn: NSRect(x: ringInset, y: ringInset, width: size + 5, height: size + 5), transform: nil)
-            inferredRing.isHidden = !hasInferred
-            inferredBadge.isHidden = !hasInferred
+            inferredRing.isHidden = true
+            inferredBadge.isHidden = true
             displayPriority = .defaultLow
         }
     }
@@ -1989,18 +2071,15 @@ private final class PlaceClusterAnnotationView: MKAnnotationView {
         let mediaMembers = cluster.memberAnnotations.compactMap { $0 as? MediaMapAnnotation }
 
         let total: Int
-        let hasInferred: Bool
         if !placeMembers.isEmpty {
             total = placeMembers.reduce(0) { $0 + ($1.gpsBreakdown.totalCount > 0 ? $1.gpsBreakdown.totalCount : $1.place.mediaCount) }
-            hasInferred = placeMembers.contains { $0.gpsBreakdown.hasInferred }
         } else {
             total = max(mediaMembers.count, cluster.memberAnnotations.count)
-            hasInferred = mediaMembers.contains { $0.point.isInferred }
         }
 
         label.stringValue = total >= 1000 ? "\(total / 1000)k" : "\(total)"
-        inferredRing.isHidden = !hasInferred
-        inferredDot.isHidden = !hasInferred
+        inferredRing.isHidden = true
+        inferredDot.isHidden = true
         displayPriority = .required
     }
 }
@@ -2015,7 +2094,10 @@ private final class StopBadgeAnnotationView: MKAnnotationView {
         super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
         canShowCallout = false
         frame = NSRect(x: 0, y: 0, width: 56, height: 20)
-        centerOffset = NSPoint(x: 0, y: -22)
+        // Sit above the 46-pt photo marker, and take no part in collisions: overlapping
+        // badges made MapKit hide the place photos underneath while a trip was shown.
+        centerOffset = NSPoint(x: 0, y: -36)
+        collisionMode = .none
 
         pill.wantsLayer = true
         pill.layer?.cornerRadius = 9

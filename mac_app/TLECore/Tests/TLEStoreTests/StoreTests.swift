@@ -133,7 +133,7 @@ func seededStore() throws -> (LibraryStore, LibraryQueries, URL) {
 
         // Open with LibraryStore -> runs v4 migration.
         let store = try LibraryStore(url: url)
-        #expect(try store.schemaVersion() == 4)
+        #expect(try store.schemaVersion() == LibrarySchema.currentVersion)
         #expect(try store.setting("radius", as: Double.self) == 10.5)
 
         // Check V2 column defaults on migrated rows.
@@ -160,7 +160,7 @@ func seededStore() throws -> (LibraryStore, LibraryQueries, URL) {
         #expect(try q.yearSummary(year: 2025).locatedMediaCount == 3)
         #expect(try q.mediaDetail(path: "/lib/goa/sunset.jpg")?.place?.name == "Anjuna")
         let status = try q.libraryStatus()
-        #expect(status.schemaVersion == 4 && status.totalMedia == 3 && status.placeCount == 1)
+        #expect(status.schemaVersion == LibrarySchema.currentVersion && status.totalMedia == 3 && status.placeCount == 1)
         #expect(try store.visualIndexStatus(model: "mobileclip-s0").indexedMedia == 1)
 
         // Check FTS5 populated for migrated v3 rows (by place_name, folder_path, and frame_tags).

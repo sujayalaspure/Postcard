@@ -84,6 +84,8 @@ public struct PostcardRootView: View {
     @State private var mode: PostcardMode = .library
     @State private var mediaFilter: PostcardMediaFilter = .all
     @State private var searchQuery = ""
+    /// `searchQuery` after 300 ms of no typing; clearing applies immediately.
+    @State private var committedQuery = ""
     @State private var detailRoute: PostcardDetailRoute?
     @State private var showDrivesPopover = false
     @FocusState private var isSearchFocused: Bool
@@ -107,6 +109,13 @@ public struct PostcardRootView: View {
             guard !folders.isEmpty, !model.isScanning else { return false }
             model.addFolders(folders)
             return true
+        }
+        .task(id: searchQuery) {
+            if !searchQuery.isEmpty {
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled else { return }
+            }
+            committedQuery = searchQuery
         }
         .onChange(of: model.showSearch) { _, show in
             if show {
@@ -134,7 +143,7 @@ public struct PostcardRootView: View {
             MomentPlayerView(playback: playback).environment(model)
         }
         .alert(
-            "Travel Location Extractor",
+            "Postcard",
             isPresented: Binding(
                 get: { model.alertMessage != nil },
                 set: { if !$0 { model.alertMessage = nil } }
@@ -151,7 +160,7 @@ public struct PostcardRootView: View {
             showDrivesPopover.toggle()
         } label: {
             HStack(spacing: 6) {
-                if model.isScanning || model.visualIndexState != nil || model.namingState?.isRunning == true {
+                if model.isScanning || model.visualIndexState != nil || model.postcardPipelineState != nil || model.namingState?.isRunning == true {
                     ProgressView()
                         .controlSize(.mini)
                 } else if model.scanState?.error != nil {
@@ -199,6 +208,10 @@ public struct PostcardRootView: View {
         if let idx = model.visualIndexState {
             return "Indexing \(idx.done.formatted())/\(idx.total.formatted())"
         }
+        if let pipe = model.postcardPipelineState {
+            let label = pipe.stage == .audio ? "Audio" : "Story"
+            return "\(label) \(pipe.done.formatted())/\(pipe.total.formatted())"
+        }
         if let naming = model.namingState, naming.isRunning {
             return naming.total > 0 ? "Naming \(naming.named)/\(naming.total)" : "Naming…"
         }
@@ -235,10 +248,8 @@ public struct PostcardRootView: View {
 
             searchField
 
-            Spacer(minLength: 8)
-
             modeSwitcher
-            mediaFilterSwitcher
+            tripsButton
 
             drivesAndIndexPill
 
@@ -256,14 +267,15 @@ public struct PostcardRootView: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(PostcardTheme.secondaryInk)
-                .font(.callout)
+                .font(.title3)
             TextField("What are you searching for?", text: $searchQuery)
                 .textFieldStyle(.plain)
+                .font(.title2)
                 .focused($isSearchFocused)
-                .frame(minWidth: 200, idealWidth: 280, maxWidth: 360)
+                .frame(minWidth: 280, idealWidth: 460, maxWidth: .infinity)
             if !searchQuery.isEmpty {
                 Button {
                     searchQuery = ""
@@ -275,11 +287,12 @@ public struct PostcardRootView: View {
                 .help("Clear search")
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(PostcardTheme.cardSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity)
+        .background(PostcardTheme.cardSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(
                     isSearchFocused ? PostcardTheme.activePillFill : PostcardTheme.hairlineBorder,
                     lineWidth: isSearchFocused ? 1.5 : 1
@@ -289,7 +302,7 @@ public struct PostcardRootView: View {
 
     private var modeSwitcher: some View {
         HStack(spacing: 2) {
-            ForEach(PostcardMode.allCases) { item in
+            ForEach(PostcardMode.allCases.filter { $0 != .trips }) { item in
                 let isSelected = mode == item
                 Button {
                     withAnimation(.ui(reduceMotion, 0.16)) {
@@ -319,33 +332,20 @@ public struct PostcardRootView: View {
         )
     }
 
-    private var mediaFilterSwitcher: some View {
-        HStack(spacing: 2) {
-            ForEach(PostcardMediaFilter.allCases) { item in
-                let isSelected = mediaFilter == item
-                Button {
-                    withAnimation(.ui(reduceMotion, 0.16)) { mediaFilter = item }
-                } label: {
-                    Text(item.label)
-                        .font(.callout.weight(isSelected ? .semibold : .regular))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .foregroundStyle(isSelected ? PostcardTheme.activePillInk : PostcardTheme.secondaryInk)
-                        .background(
-                            isSelected ? PostcardTheme.activePillFill.opacity(0.85) : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        )
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+    private var tripsButton: some View {
+        Button {
+            withAnimation(.ui(reduceMotion, 0.16)) {
+                detailRoute = nil
+                mode = mode == .trips ? .library : .trips
             }
+        } label: {
+            Image(systemName: PostcardMode.trips.systemImage)
+                .frame(width: 26, height: 26)
         }
-        .padding(3)
-        .background(PostcardTheme.secondarySurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(PostcardTheme.hairlineBorder, lineWidth: 1)
-        )
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(mode == .trips ? PostcardTheme.activePillFill : nil)
+        .help("Trips")
     }
 
     // MARK: - Workspace Body
@@ -357,8 +357,8 @@ public struct PostcardRootView: View {
                 switch mode {
                 case .library:
                     LibraryHomeView(
-                        searchQuery: searchQuery,
-                        mediaKind: mediaFilter.gridKindFilter,
+                        searchQuery: committedQuery,
+                        mediaFilter: $mediaFilter,
                         onOpenDetail: { mediaID, contextIDs in
                             openLibraryDetail(mediaID: mediaID, contextIDs: contextIDs, matchedMoments: [])
                         },
@@ -370,7 +370,7 @@ public struct PostcardRootView: View {
                     PostcardTripsView(
                         mode: mode == .trips ? .trips : .map,
                         mediaKind: mediaFilter.gridKindFilter,
-                        externalSearchQuery: searchQuery
+                        externalSearchQuery: committedQuery
                     ) { mediaID, contextIDs, sourceTitle in
                         withAnimation(.ui(reduceMotion, 0.16)) {
                             detailRoute = PostcardDetailRoute(
@@ -428,7 +428,7 @@ public struct PostcardRootView: View {
         contextIDs: [Int64],
         matchedMoments: [Double]
     ) {
-        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = committedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let source = trimmed.isEmpty ? "Library" : "Search"
         withAnimation(.ui(reduceMotion, 0.16)) {
             detailRoute = PostcardDetailRoute(

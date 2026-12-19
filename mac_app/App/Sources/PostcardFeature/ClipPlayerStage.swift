@@ -8,6 +8,11 @@ import TLEModels
 /// Left main stage for `ClipDetailView`: displays either a zoom-to-fit / zoomable photo canvas
 /// or an inline AppKit `AVPlayerView` with a custom scrubber showing matched-moment ticks and
 /// user `In` / `Out` range markers, plus a graceful `Offline` state when the drive disconnects.
+public extension Notification.Name {
+    /// Posted by the detail screen on Space; the stage plays or pauses its video.
+    static let postcardToggleStagePlayback = Notification.Name("PostcardToggleStagePlayback")
+}
+
 public struct ClipPlayerStage: View {
     public let detail: PostcardMediaDetail
     public let matchedMoments: [Double]
@@ -84,6 +89,9 @@ public struct ClipPlayerStage: View {
         }
         .onDisappear {
             teardownPlayer()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .postcardToggleStagePlayback)) { _ in
+            if detail.kind == .video && !isOffline { togglePlayPause() }
         }
     }
 
@@ -239,8 +247,6 @@ public struct ClipPlayerStage: View {
 
     private var videoTransportBar: some View {
         VStack(spacing: 8) {
-            customScrubber
-
             HStack(spacing: 10) {
                 Button {
                     togglePlayPause()
@@ -251,11 +257,18 @@ public struct ClipPlayerStage: View {
                 .buttonStyle(.borderedProminent)
                 .tint(PostcardTheme.routeAccent)
                 .controlSize(.small)
-                .help(isPlaying ? "Pause" : "Play")
+                .help(isPlaying ? "Pause (Space)" : "Play (Space)")
 
-                Text("\(Self.clock(currentTime)) / \(Self.clock(effectiveDuration))")
+                Text(Self.clock(currentTime))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(PostcardTheme.primaryInk)
+
+                customScrubber
+                    .frame(maxWidth: .infinity)
+
+                Text(Self.clock(effectiveDuration))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(PostcardTheme.secondaryInk)
 
                 Button {
                     isMuted.toggle()
@@ -266,72 +279,25 @@ public struct ClipPlayerStage: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .help(isMuted ? "Unmute" : "Mute")
+            }
 
-                Divider().frame(height: 16)
-
-                Button("In") {
-                    setInPoint(currentTime)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .tint(inPoint != nil ? PostcardTheme.activePillFill : nil)
-                .help("Mark In point at current time")
-
-                Button("Out") {
-                    setOutPoint(currentTime)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .tint(outPoint != nil ? PostcardTheme.routeAccent : nil)
-                .help("Mark Out point at current time")
-
-                if inPoint != nil || outPoint != nil {
-                    Button {
-                        inPoint = nil
-                        outPoint = nil
-                    } label: {
-                        HStack(spacing: 4) {
-                            if let i = inPoint, let o = outPoint {
-                                Text("\(Self.clock(i))–\(Self.clock(o))")
-                                    .monospacedDigit()
-                            } else if let i = inPoint {
-                                Text("In \(Self.clock(i))")
-                                    .monospacedDigit()
-                            } else if let o = outPoint {
-                                Text("Out \(Self.clock(o))")
-                                    .monospacedDigit()
+            if !matchedMoments.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        Text("Moments")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(PostcardTheme.secondaryInk)
+                        ForEach(matchedMoments, id: \.self) { t in
+                            let isActive = activeMoment == t
+                            Button(Self.clock(t)) {
+                                activeMoment = t
+                                Task { await seek(to: max(0, t - 0.5), autoplay: true) }
                             }
-                            Image(systemName: "xmark")
-                                .font(.caption2)
-                        }
-                        .font(.caption)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .help("Clear In / Out range")
-                }
-
-                Spacer(minLength: 8)
-
-                if !matchedMoments.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 4) {
-                            Text("Moments")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(PostcardTheme.secondaryInk)
-                            ForEach(matchedMoments, id: \.self) { t in
-                                let isActive = activeMoment == t
-                                Button(Self.clock(t)) {
-                                    activeMoment = t
-                                    Task { await seek(to: max(0, t - 0.5), autoplay: true) }
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.mini)
-                                .tint(isActive ? PostcardTheme.activePillFill : nil)
-                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            .tint(isActive ? PostcardTheme.activePillFill : nil)
                         }
                     }
-                    .frame(maxWidth: 260)
                 }
             }
         }

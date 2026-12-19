@@ -196,12 +196,22 @@ extension AppModel {
     public func startVisualIndexIfEnabled() {
         guard settings.visualSearchEnabled, !isScanning, visualIndexTask == nil, let store else { return }
         visualIndexTask = Task { [weak self] in
+            var shouldChainPostcardStages = false
             defer {
                 self?.visualIndexTask = nil
                 self?.visualIndexState = nil
                 self?.isVisualIndexing = false
+                let chain = shouldChainPostcardStages && self?.shouldRunPostcardStagesAfterVisual == true
+                self?.shouldRunPostcardStagesAfterVisual = false
+                if chain {
+                    self?.startPostcardStagesBCIfNeeded()
+                }
             }
-            guard let self, let model = await self.loadClipModel() else { return }
+            guard let self else { return }
+            guard let model = await self.loadClipModel() else {
+                shouldChainPostcardStages = !Task.isCancelled
+                return
+            }
             if self.visualSearch == nil { await self.refreshVisualSearch() }
 
             let indexer = VisualIndexer(store: store, analyzer: MediaAnalyzer(model: model), concurrency: 3)
@@ -209,7 +219,10 @@ extension AppModel {
             let pending = await Task.detached(priority: .utility) {
                 ((try? indexer.pending()) ?? []).filter { FileManager.default.fileExists(atPath: $0.file.path) }.count
             }.value
-            guard pending > 0, !Task.isCancelled else { return }
+            guard pending > 0, !Task.isCancelled else {
+                shouldChainPostcardStages = !Task.isCancelled
+                return
+            }
             self.isVisualIndexing = true
             self.visualIndexState = VisualIndexState(done: 0, total: pending, frames: 0, failed: 0, filesPerSecond: 0)
 
@@ -239,10 +252,12 @@ extension AppModel {
             await self.refreshVisualSearch()
             await self.refreshFolderIndexCounts()
             self.startAutoPlaceCoversIfEnabled()
+            shouldChainPostcardStages = !Task.isCancelled
         }
     }
 
     public func cancelVisualIndex() {
+        shouldRunPostcardStagesAfterVisual = false
         visualIndexTask?.cancel()
     }
 
@@ -286,7 +301,8 @@ extension AppModel {
                 filter.mediaIDs = try? store.mediaIDs(fromLocal: query.fromLocal, toLocal: query.toLocal, inPlaces: query.placeIDs)
             }
             let results = (try? service.search(query.visual, limit: 12, minScore: Self.momentMinScore, filter: filter)) ?? []
-            return results.map(Moment.init)
+            // Hide results whose drive isn't connected.
+            return results.map(Moment.init).filter { FileManager.default.fileExists(atPath: $0.path) }
         }.value
         PerfLog.recordIfSlow("AppModel.searchMoments", since: start, slowMs: 0,
                              detail: "len=\(raw.count) hits=\(result.count)")

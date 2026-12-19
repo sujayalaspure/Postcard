@@ -43,7 +43,7 @@ func formatDuration(_ seconds: TimeInterval) -> String {
 }
 
 struct Options: ParsableArguments {
-    @Option(name: .long, help: "Library database path (default: ~/Library/Application Support/Travel Location Extractor/library.sqlite).")
+    @Option(name: .long, help: "Library database path (default: ~/Library/Application Support/Postcard/library.sqlite).")
     var db: String?
 }
 

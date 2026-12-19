@@ -108,7 +108,8 @@ extension LibraryStore {
                   date_source = excluded.date_source, gps_source = excluded.gps_source,
                   camera_model = COALESCE(excluded.camera_model, media.camera_model),
                   duration_sec = COALESCE(excluded.duration_sec, media.duration_sec),
-                  extractor_version = excluded.extractor_version, place_id = NULL
+                  extractor_version = excluded.extractor_version, place_id = NULL,
+                  aspect = CASE WHEN media.size = excluded.size AND media.mtime = excluded.mtime THEN media.aspect END
                 """)
             for r in records {
                 let m = r.metadata

@@ -85,12 +85,9 @@ public struct PostcardCollectionView: NSViewRepresentable {
         scrollView.autohidesScrollers = true
         scrollView.automaticallyAdjustsContentInsets = false
 
-        let layout = NSCollectionViewFlowLayout()
-        layout.minimumInteritemSpacing = 8
-        layout.minimumLineSpacing = 8
-        layout.sectionInset = NSEdgeInsets(top: 12, left: 14, bottom: 14, right: 14)
-        layout.itemSize = NSSize(width: thumbnailSide, height: thumbnailSide)
-        layout.sectionHeadersPinToVisibleBounds = true
+        let layout = PostcardJustifiedLayout()
+        layout.rowHeight = thumbnailSide
+        layout.headerHeight = groupByDay ? 32 : 0
 
         let collectionView = PostcardNSCollectionView()
         collectionView.collectionViewLayout = layout
@@ -182,7 +179,7 @@ extension PostcardCollectionView {
         private var parent: PostcardCollectionView
         private weak var collectionView: PostcardNSCollectionView?
         private weak var scrollView: NSScrollView?
-        private weak var flowLayout: NSCollectionViewFlowLayout?
+        private weak var flowLayout: PostcardJustifiedLayout?
         private let quickLookBridge = QuickLookBridge()
 
         private let pageSize = 200
@@ -212,6 +209,10 @@ extension PostcardCollectionView {
         private var checkingAvailabilityPaths: Set<String> = []
         private nonisolated(unsafe) var mountObservers: [NSObjectProtocol] = []
         private nonisolated(unsafe) var boundsObserver: NSObjectProtocol?
+        private nonisolated(unsafe) var aspectObserver: NSObjectProtocol?
+        /// width / height of every item in grid order (0 = unknown); drives the justified rows.
+        private var globalAspects: [Float] = []
+        private var aspectsTask: Task<Void, Never>?
         private var prefetchTasks: [Int64: Task<Void, Never>] = [:]
         private var jumpTask: Task<Void, Never>?
 
@@ -250,16 +251,35 @@ extension PostcardCollectionView {
             if let boundsObserver {
                 NotificationCenter.default.removeObserver(boundsObserver)
             }
+            if let aspectObserver {
+                NotificationCenter.default.removeObserver(aspectObserver)
+            }
         }
 
         func attach(
             collectionView: PostcardNSCollectionView,
             scrollView: NSScrollView,
-            layout: NSCollectionViewFlowLayout
+            layout: PostcardJustifiedLayout
         ) {
             self.collectionView = collectionView
             self.scrollView = scrollView
             self.flowLayout = layout
+            layout.sectionCount = { [weak self] in
+                guard let self, let cv = self.collectionView else { return 0 }
+                return self.numberOfSections(in: cv)
+            }
+            layout.itemCount = { [weak self] section in
+                guard let self, let cv = self.collectionView else { return 0 }
+                return self.collectionView(cv, numberOfItemsInSection: section)
+            }
+            layout.aspect = { [weak self] section, item in
+                self?.aspect(section: section, item: item) ?? 0
+            }
+            aspectObserver = NotificationCenter.default.addObserver(
+                forName: .postcardAspectsDidUpdate, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reloadAspects(relayout: true) }
+            }
 
             collectionView.onDoubleClickItem = { [weak self] indexPath in
                 self?.openItem(at: indexPath)
@@ -343,7 +363,8 @@ extension PostcardCollectionView {
                     backingScale: collectionView.window?.backingScaleFactor ?? 2
                 )
                 lastSide = newParent.thumbnailSide
-                flowLayout.itemSize = NSSize(width: newParent.thumbnailSide, height: newParent.thumbnailSide)
+                flowLayout.rowHeight = newParent.thumbnailSide
+                flowLayout.markDirty()
                 flowLayout.invalidateLayout()
                 if oldBucket != newBucket {
                     reconfigureVisibleCells()
@@ -367,9 +388,10 @@ extension PostcardCollectionView {
                 || (newParent.groupByDay && previousParent.totalCount != newParent.totalCount)
 
             if dataNeedsReset {
+                let queryChanged = lastAppliedQueryKey != nil && nextKey != lastAppliedQueryKey
                 lastAppliedQueryKey = nextKey
                 lastAppliedReloadToken = newParent.reloadToken
-                resetAndReloadGrid()
+                resetAndReloadGrid(fade: queryChanged)
             } else if newParent.selectedMediaID != previousParent.selectedMediaID {
                 syncCollectionViewSelectionToParent()
                 quickLookBridge.syncSelection(to: newParent.selectedMediaID)
@@ -378,13 +400,111 @@ extension PostcardCollectionView {
             // 3. Handle YearJumpRail click / drag requests.
             if let jump = newParent.jumpRequest, jump.id != lastHandledJumpID {
                 lastHandledJumpID = jump.id
-                jumpToGlobalIndex(jump.targetIndex)
+                // Run after this SwiftUI update: writing the activeYear binding during it is dropped.
+                DispatchQueue.main.async { [weak self] in
+                    self?.jumpToGlobalIndex(jump.targetIndex)
+                }
+            }
+        }
+
+        // MARK: - Justified layout data
+
+        private func reloadGrid() {
+            flowLayout?.markDirty()
+            collectionView?.reloadData()
+        }
+
+        private func aspect(section: Int, item: Int) -> CGFloat {
+            let global: Int
+            let rowAspect: Double?
+            if parent.groupByDay {
+                guard daySections.indices.contains(section), daySections[section].rows.indices.contains(item) else { return 0 }
+                global = daySections[section].startGlobalIndex + item
+                rowAspect = daySections[section].rows[item].aspect
+            } else {
+                global = item
+                rowAspect = row(at: IndexPath(item: item, section: 0))?.aspect
+            }
+            if globalAspects.indices.contains(global), globalAspects[global] > 0 { return CGFloat(globalAspects[global]) }
+            return CGFloat(rowAspect ?? 0)
+        }
+
+        /// Refetches every aspect ratio in grid order (one light query), then re-lays out in place.
+        private func reloadAspects(relayout: Bool) {
+            guard parent.preloadedRows == nil else { return }
+            aspectsTask?.cancel()
+            let expectedGen = generation
+            let filter = parent.filter, sort = parent.sort, model = parent.model
+            aspectsTask = Task { [weak self] in
+                let values = await model.loadAspects(filter: filter, sort: sort)
+                guard let self, !Task.isCancelled, self.generation == expectedGen,
+                      let cv = self.collectionView, let layout = self.flowLayout else { return }
+                self.globalAspects = values
+                // reloadData (not just invalidateLayout) so no visible cell keeps a stale frame.
+                let top = self.topVisibleIndexPath()
+                self.reloadGrid()
+                if let top {
+                    cv.layoutSubtreeIfNeeded()
+                    cv.scrollToItems(at: [top], scrollPosition: [.top, .leadingEdge])
+                }
+                self.syncCollectionViewSelectionToParent()
+                if !relayout { self.completeReveal() }
             }
         }
 
         // MARK: - Reset & Reload
 
-        private func resetAndReloadGrid() {
+        /// Dims the grid, swaps the data while it is dim, then fades back in once the first page and
+        /// the aspect ratios are ready, so switching filters doesn't flash blank or reflowing cells.
+        private func resetAndReloadGrid(fade: Bool = false) {
+            guard fade, let scrollView, scrollView.alphaValue > 0 || revealWaiting > 0 else {
+                performReset()
+                return
+            }
+            generation += 1  // cancels in-flight loads for the old query right away
+            revealWaiting = 99
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.1
+                scrollView.animator().alphaValue = 0.15
+            }
+            let gen = generation
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                guard let self, self.generation == gen else { return }
+                self.performReset()
+            }
+        }
+
+        private var revealWaiting = 0
+        private var revealTask: Task<Void, Never>?
+
+        private func beginReveal(waiting: Int) {
+            revealWaiting = waiting
+            revealTask?.cancel()
+            if waiting == 0 { fadeIn(); return }
+            revealTask = Task { [weak self] in   // safety net if a load never reports back
+                try? await Task.sleep(for: .milliseconds(600))
+                guard !Task.isCancelled else { return }
+                self?.revealWaiting = 0
+                self?.fadeIn()
+            }
+        }
+
+        private func completeReveal() {
+            guard revealWaiting > 0 else { return }
+            revealWaiting -= 1
+            if revealWaiting == 0 { fadeIn() }
+        }
+
+        private func fadeIn() {
+            revealTask?.cancel()
+            guard let scrollView, scrollView.alphaValue < 1 else { return }
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.18
+                scrollView.animator().alphaValue = 1
+            }
+        }
+
+        private func performReset() {
             let start = ContinuousClock.now
             generation += 1
             for (_, task) in pageTasks { task.cancel() }
@@ -403,14 +523,12 @@ extension PostcardCollectionView {
             prefetchTasks.removeAll()
 
             flatTotalCount = parent.totalCount
+            beginReveal(waiting: parent.preloadedRows == nil && parent.totalCount > 0 ? 2 : 0)
 
-            if let flowLayout {
-                flowLayout.headerReferenceSize = parent.groupByDay
-                    ? NSSize(width: 0, height: 32)
-                    : .zero
-            }
-
-            collectionView?.reloadData()
+            flowLayout?.headerHeight = parent.groupByDay ? 32 : 0
+            globalAspects = parent.preloadedRows?.map { Float($0.aspect ?? 0) } ?? []
+            reloadGrid()
+            if parent.preloadedRows == nil { reloadAspects(relayout: false) }
             scrollView?.contentView.scroll(to: .zero)
 
             if let preloaded = parent.preloadedRows {
@@ -425,7 +543,7 @@ extension PostcardCollectionView {
                         touchPageAccess(pageIdx)
                     }
                 }
-                collectionView?.reloadData()
+                reloadGrid()
                 if !preloaded.isEmpty {
                     checkAvailability(for: preloaded)
                     refreshQuickLookItems()
@@ -542,6 +660,7 @@ extension PostcardCollectionView {
                 self.checkAvailability(for: rows)
                 self.applyLoadedPageToVisibleCells(pageIndex: pageIndex)
                 self.refreshQuickLookItems()
+                if pageIndex == 0 { self.completeReveal() }
             }
         }
 
@@ -596,6 +715,7 @@ extension PostcardCollectionView {
                 guard let self, !Task.isCancelled, self.generation == expectedGen else { return }
                 self.isLoadingGroupedTail = false
                 self.groupedTailTask = nil
+                if currentOffset == 0 { self.completeReveal() }
                 guard !rows.isEmpty else { return }
 
                 let buildStart = ContinuousClock.now
@@ -608,7 +728,7 @@ extension PostcardCollectionView {
                     detail: "appended=\(rows.count) totalGrouped=\(self.groupedRows.count)"
                 )
 
-                self.collectionView?.reloadData()
+                self.reloadGrid()
                 self.syncCollectionViewSelectionToParent()
                 self.checkAvailability(for: rows)
                 self.refreshQuickLookItems()
@@ -704,7 +824,7 @@ extension PostcardCollectionView {
                     self.checkAvailability(for: rows)
                 }
                 guard !Task.isCancelled, self.generation == expectedGen else { return }
-                self.collectionView?.reloadData()
+                self.reloadGrid()
                 self.refreshQuickLookItems()
                 if let ip = self.indexPath(forGroupedGlobalIndex: clamped) {
                     self.collectionView?.scrollToItems(at: [ip], scrollPosition: [.top, .leadingEdge])
@@ -827,7 +947,13 @@ extension PostcardCollectionView {
 
         private func topVisibleIndexPath() -> IndexPath? {
             guard let collectionView else { return nil }
-            let visible = collectionView.indexPathsForVisibleItems()
+            // Use layout geometry: indexPathsForVisibleItems() lags behind a programmatic scroll.
+            let rect = collectionView.visibleRect
+            let fromLayout = collectionView.collectionViewLayout?
+                .layoutAttributesForElements(in: rect)
+                .filter { $0.representedElementCategory == .item && $0.frame.maxY > rect.minY + 1 }
+                .compactMap(\.indexPath) ?? []
+            let visible = fromLayout.isEmpty ? Array(collectionView.indexPathsForVisibleItems()) : fromLayout
             return visible.min { lhs, rhs in
                 if lhs.section != rhs.section { return lhs.section < rhs.section }
                 return lhs.item < rhs.item
@@ -1086,55 +1212,7 @@ extension PostcardCollectionView {
         }
 
         private func verticalNeighbor(from ip: IndexPath, up: Bool, in collectionView: NSCollectionView) -> IndexPath? {
-            let columns = estimatedColumnCount(in: collectionView)
-            if !parent.groupByDay {
-                let total = self.collectionView(collectionView, numberOfItemsInSection: 0)
-                let nextItem = up ? (ip.item - columns) : (ip.item + columns)
-                guard nextItem >= 0 && nextItem < total else { return nil }
-                return IndexPath(item: nextItem, section: 0)
-            }
-
-            // Grouped mode: move within section if possible, else jump to adjacent section matching column.
-            let col = ip.item % columns
-            let countInSection = self.collectionView(collectionView, numberOfItemsInSection: ip.section)
-            if up {
-                if ip.item - columns >= 0 {
-                    return IndexPath(item: ip.item - columns, section: ip.section)
-                }
-                var s = ip.section - 1
-                while s >= 0 {
-                    let prevCount = self.collectionView(collectionView, numberOfItemsInSection: s)
-                    if prevCount > 0 {
-                        let lastRowStart = ((prevCount - 1) / columns) * columns
-                        let candidate = min(lastRowStart + col, prevCount - 1)
-                        return IndexPath(item: candidate, section: s)
-                    }
-                    s -= 1
-                }
-                return nil
-            } else {
-                if ip.item + columns < countInSection {
-                    return IndexPath(item: ip.item + columns, section: ip.section)
-                }
-                let sections = numberOfSections(in: collectionView)
-                var s = ip.section + 1
-                while s < sections {
-                    let nextCount = self.collectionView(collectionView, numberOfItemsInSection: s)
-                    if nextCount > 0 {
-                        return IndexPath(item: min(col, nextCount - 1), section: s)
-                    }
-                    s += 1
-                }
-                return nil
-            }
-        }
-
-        private func estimatedColumnCount(in collectionView: NSCollectionView) -> Int {
-            guard let flowLayout else { return 1 }
-            let available = collectionView.bounds.width - flowLayout.sectionInset.left - flowLayout.sectionInset.right
-            let stride = flowLayout.itemSize.width + flowLayout.minimumInteritemSpacing
-            guard stride > 0 else { return 1 }
-            return max(1, Int(((available + flowLayout.minimumInteritemSpacing) / stride).rounded(.down)))
+            flowLayout?.neighbor(of: ip, up: up)
         }
 
         private func applyKeyboardSelection(_ indexPath: IndexPath, in collectionView: NSCollectionView) {
@@ -1369,6 +1447,28 @@ final class PostcardNSCollectionView: NSCollectionView {
     var onMoveSelection: ((PostcardCollectionView.Coordinator.MoveDirection) -> Void)?
     var onBuildContextMenu: ((IndexPath) -> NSMenu?)?
     var onBeginPreviewControl: ((QLPreviewPanel) -> Void)?
+
+    /// Drops index paths the data no longer has. AppKit throws NSInternalInconsistencyException for
+    /// them, and an Objective-C exception escaping a Swift task corrupts the concurrency runtime
+    /// (the app later crashed in SwiftUI hit-testing after the grid's data shrank under a scroll).
+    override func scrollToItems(at indexPaths: Set<IndexPath>, scrollPosition: NSCollectionView.ScrollPosition) {
+        let valid = inBounds(indexPaths)
+        guard !valid.isEmpty else { return }
+        super.scrollToItems(at: valid, scrollPosition: scrollPosition)
+    }
+
+    override func selectItems(at indexPaths: Set<IndexPath>, scrollPosition: NSCollectionView.ScrollPosition) {
+        let valid = inBounds(indexPaths)
+        guard !valid.isEmpty else { return }
+        super.selectItems(at: valid, scrollPosition: scrollPosition)
+    }
+
+    private func inBounds(_ indexPaths: Set<IndexPath>) -> Set<IndexPath> {
+        let sections = numberOfSections
+        return indexPaths.filter { ip in
+            ip.section >= 0 && ip.section < sections && ip.item >= 0 && ip.item < numberOfItems(inSection: ip.section)
+        }
+    }
     var onEndPreviewControl: ((QLPreviewPanel) -> Void)?
 
     private nonisolated(unsafe) var tabMonitor: Any?
@@ -1430,7 +1530,7 @@ final class PostcardNSCollectionView: NSCollectionView {
         let mods = event.modifierFlags.intersection([.command, .option, .control])
         if mods.isEmpty {
             switch event.keyCode {
-            case 48: // Tab
+            case 48, 49: // Tab / Space
                 onToggleQuickLook?()
                 return
             case 36, 76: // Return / Enter
@@ -1490,7 +1590,7 @@ final class PostcardGridCell: NSCollectionViewItem {
     static let pixelBuckets = [128, 192, 256, 384, 512]
 
     static func bucketedPixels(forSide side: CGFloat, backingScale: CGFloat) -> Int {
-        let target = Int((side * max(backingScale, 1)).rounded(.up))
+        let target = Int((side * 1.3 * max(backingScale, 1)).rounded(.up))
         return pixelBuckets.first { $0 >= target } ?? 512
     }
 
@@ -1518,7 +1618,7 @@ final class PostcardGridCell: NSCollectionViewItem {
     override func loadView() {
         let root = PostcardGridCellRootView(frame: NSRect(x: 0, y: 0, width: 120, height: 120))
         root.wantsLayer = true
-        root.layer?.cornerRadius = 8
+        root.layer?.cornerRadius = 0
         root.layer?.masksToBounds = true
         root.onAppearanceChanged = { [weak self] in
             self?.updateBorderAppearance()
@@ -1677,7 +1777,7 @@ final class PostcardGridCell: NSCollectionViewItem {
         guard let layer = view.layer else { return }
         layer.backgroundColor = PostcardTheme.nsSecondarySurface.cgColor
         if isSelected {
-            layer.borderColor = PostcardPalette.nsSunsetOrange.cgColor
+            layer.borderColor = PostcardTheme.nsAccent.cgColor
             layer.borderWidth = 2.5
         } else {
             layer.borderColor = PostcardTheme.nsHairlineBorder.cgColor

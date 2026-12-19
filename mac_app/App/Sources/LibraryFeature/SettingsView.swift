@@ -265,6 +265,12 @@ private struct SearchTab: View {
         .fixedSize(horizontal: false, vertical: true)
         .task(id: statusRefreshKey) { status = await model.visualIndexStatus() }
         .task(id: model.settings.vlmVariant) { modelReport = await model.inspectV2ModelStorage() }
+        .onReceive(NotificationCenter.default.publisher(for: .postcardLibraryDidMutate)) { _ in
+            Task {
+                status = await model.visualIndexStatus()
+                modelReport = await model.inspectV2ModelStorage()
+            }
+        }
     }
 
     private func modelStorageRow(_ entry: V2ModelStorageEntry, showReindex: Bool) -> some View {

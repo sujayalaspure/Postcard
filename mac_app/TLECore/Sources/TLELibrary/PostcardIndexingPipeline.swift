@@ -49,6 +49,10 @@ public final class PostcardIndexingPipeline: Sendable {
     public let vlmGenerator: (any VLMStoryGenerating)?
     public let collageBuilder: MediaStoryCollage
     public let concurrency: Int
+    /// Clips processed at once in the audio stage.
+    public let audioConcurrency: Int
+
+    private enum AudioOutcome: Sendable { case indexed, failed, offline }
 
     public init(
         store: LibraryStore,
@@ -57,7 +61,8 @@ public final class PostcardIndexingPipeline: Sendable {
         speechTranscriber: (any SpeechTranscribing)? = nil,
         vlmGenerator: (any VLMStoryGenerating)? = nil,
         collageBuilder: MediaStoryCollage = MediaStoryCollage(),
-        concurrency: Int = 2
+        concurrency: Int = 2,
+        audioConcurrency: Int = 3
     ) {
         self.store = store
         self.visualAnalyzer = visualAnalyzer
@@ -66,6 +71,7 @@ public final class PostcardIndexingPipeline: Sendable {
         self.vlmGenerator = vlmGenerator
         self.collageBuilder = collageBuilder
         self.concurrency = max(1, concurrency)
+        self.audioConcurrency = max(1, audioConcurrency)
     }
 
     public func run(
@@ -103,30 +109,53 @@ public final class PostcardIndexingPipeline: Sendable {
                 }
                 do {
                     let total = candidates.count
-                    for (idx, c) in candidates.enumerated() {
-                        try Task.checkCancellation()
-                        guard FileManager.default.fileExists(atPath: c.file.path) else {
-                            summary.offline += 1
-                            progress(PostcardIndexProgress(stage: .audio, done: idx + 1, total: total, currentPath: c.file.path))
-                            continue
-                        }
-                        do {
-                            let soundTags = try await soundAnalyzer.analyze(c.file).map(\.label)
-                            var transcript: String?
-                            if let speechTranscriber {
-                                if let wavURL = try await Self.extractAudioToTempWAV(url: c.file.url, maxDurationSec: soundAnalyzer.maxDurationSec) {
-                                    defer { try? FileManager.default.removeItem(at: wavURL) }
-                                    transcript = try await speechTranscriber.transcribe(audioURL: wavURL)
+                    let soundAnalyzer = soundAnalyzer
+                    let speechTranscriber = speechTranscriber
+                    let store = store
+                    // Several clips at once so one reads from disk while another is analyzed.
+                    let width = max(1, audioConcurrency)
+                    try await withThrowingTaskGroup(of: (AudioOutcome, String).self) { group in
+                        var next = 0
+                        var done = 0
+                        func enqueue() {
+                            guard next < candidates.count else { return }
+                            let c = candidates[next]
+                            next += 1
+                            group.addTask {
+                                try Task.checkCancellation()
+                                guard FileManager.default.fileExists(atPath: c.file.path) else {
+                                    return (.offline, c.file.path)
+                                }
+                                do {
+                                    // Decode once; sound tags and speech share the samples.
+                                    var soundTags: [String] = []
+                                    var transcript: String?
+                                    if let samples = try await soundAnalyzer.decodeSamples(url: c.file.url), !samples.isEmpty {
+                                        soundTags = try await soundAnalyzer.analyze(samples: samples).map(\.label)
+                                        if let speechTranscriber {
+                                            transcript = try await speechTranscriber.transcribe(samples: samples)
+                                        }
+                                    }
+                                    try store.saveAudioAnalysis(mediaID: c.mediaID, soundTags: soundTags, transcript: transcript)
+                                    return (.indexed, c.file.path)
+                                } catch is CancellationError {
+                                    throw CancellationError()
+                                } catch {
+                                    return (.failed, c.file.path)
                                 }
                             }
-                            try store.saveAudioAnalysis(mediaID: c.mediaID, soundTags: soundTags, transcript: transcript)
-                            summary.audioIndexed += 1
-                        } catch is CancellationError {
-                            throw CancellationError()
-                        } catch {
-                            summary.audioFailed += 1
                         }
-                        progress(PostcardIndexProgress(stage: .audio, done: idx + 1, total: total, currentPath: c.file.path))
+                        for _ in 0..<width { enqueue() }
+                        while let (outcome, path) = try await group.next() {
+                            switch outcome {
+                            case .indexed: summary.audioIndexed += 1
+                            case .failed: summary.audioFailed += 1
+                            case .offline: summary.offline += 1
+                            }
+                            done += 1
+                            progress(PostcardIndexProgress(stage: .audio, done: done, total: total, currentPath: path))
+                            enqueue()
+                        }
                     }
                     if let speechTranscriber {
                         await speechTranscriber.unload()
@@ -193,99 +222,4 @@ public final class PostcardIndexingPipeline: Sendable {
         return summary
     }
 
-    /// Exports the first audio track of `url` into a temporary 16 kHz mono WAV file for speech
-    /// transcription, returning `nil` when the asset has no audio track.
-    static func extractAudioToTempWAV(url: URL, maxDurationSec: Double) async throws -> URL? {
-        let asset = AVURLAsset(url: url)
-        let audioTracks = try await asset.loadTracks(withMediaType: .audio)
-        guard let track = audioTracks.first else { return nil }
-
-        let sampleRate = 16_000.0
-        let reader = try AVAssetReader(asset: asset)
-        if maxDurationSec > 0 && maxDurationSec.isFinite,
-           let duration = try? await asset.load(.duration),
-           duration.seconds.isFinite && duration.seconds > maxDurationSec {
-            reader.timeRange = CMTimeRange(
-                start: .zero,
-                duration: CMTime(seconds: maxDurationSec, preferredTimescale: 600)
-            )
-        }
-        let outputSettings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: sampleRate,
-            AVNumberOfChannelsKey: 1,
-            AVLinearPCMBitDepthKey: 16,
-            AVLinearPCMIsFloatKey: false,
-            AVLinearPCMIsBigEndianKey: false,
-            AVLinearPCMIsNonInterleaved: false,
-        ]
-        let output = AVAssetReaderTrackOutput(track: track, outputSettings: outputSettings)
-        output.alwaysCopiesSampleData = false
-        guard reader.canAdd(output) else { return nil }
-        reader.add(output)
-        guard reader.startReading() else {
-            if let error = reader.error { throw error }
-            return nil
-        }
-
-        let tempURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("tle-speech-\(UUID().uuidString).wav")
-        let wavSettings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: sampleRate,
-            AVNumberOfChannelsKey: 1,
-            AVLinearPCMBitDepthKey: 16,
-            AVLinearPCMIsFloatKey: false,
-            AVLinearPCMIsBigEndianKey: false,
-            AVLinearPCMIsNonInterleaved: false,
-        ]
-        guard let pcmFormat = AVAudioFormat(commonFormat: .pcmFormatInt16,
-                                            sampleRate: sampleRate,
-                                            channels: 1,
-                                            interleaved: false) else {
-            return nil
-        }
-
-        do {
-            let wavFile = try AVAudioFile(
-                forWriting: tempURL,
-                settings: wavSettings,
-                commonFormat: .pcmFormatInt16,
-                interleaved: false
-            )
-            while reader.status == .reading {
-                try Task.checkCancellation()
-                guard let sampleBuffer = output.copyNextSampleBuffer() else { break }
-                let numSamples = CMSampleBufferGetNumSamples(sampleBuffer)
-                guard numSamples > 0,
-                      let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else {
-                    continue
-                }
-                let byteCount = CMBlockBufferGetDataLength(blockBuffer)
-                let count = min(numSamples, byteCount / MemoryLayout<Int16>.size)
-                guard count > 0,
-                      let pcmBuffer = AVAudioPCMBuffer(pcmFormat: pcmFormat, frameCapacity: AVAudioFrameCount(count)),
-                      let dst = pcmBuffer.int16ChannelData?[0] else {
-                    continue
-                }
-                let status = CMBlockBufferCopyDataBytes(
-                    blockBuffer,
-                    atOffset: 0,
-                    dataLength: count * MemoryLayout<Int16>.size,
-                    destination: dst
-                )
-                if status == kCMBlockBufferNoErr {
-                    pcmBuffer.frameLength = AVAudioFrameCount(count)
-                    try wavFile.write(from: pcmBuffer)
-                }
-            }
-            if reader.status == .failed, let error = reader.error {
-                throw error
-            }
-        } catch {
-            try? FileManager.default.removeItem(at: tempURL)
-            throw error
-        }
-        return tempURL
-    }
 }

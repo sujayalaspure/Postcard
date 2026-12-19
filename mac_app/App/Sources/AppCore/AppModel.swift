@@ -167,6 +167,13 @@ public final class AppModel {
     @ObservationIgnored var visualSearch: VisualSearchService?
     @ObservationIgnored var mountObserver: NSObjectProtocol?
 
+    // MARK: Postcard V2 indexing pipeline (see AppModel+PostcardIndexing.swift)
+    public internal(set) var postcardPipelineState: PostcardPipelineState?
+    public internal(set) var isPostcardPipelineRunning = false
+    public internal(set) var postcardPipelineNotice: String?
+    @ObservationIgnored var postcardPipelineTask: Task<Void, Never>?
+    @ObservationIgnored var shouldRunPostcardStagesAfterVisual = false
+
     private var scanHandle: ScanHandle?
     private var scanTask: Task<Void, Never>?
     private var namingTask: Task<Void, Never>?
@@ -571,6 +578,7 @@ public final class AppModel {
         stopNaming()
         cancelAutoPlaceCovers()
         cancelVisualIndex()
+        cancelPostcardPipeline()
         let handle: ScanHandle
         do { handle = try service.startScan(folders: folders, settings: settings.scan) } catch {
             alertMessage = "Could not start the scan: \(error.localizedDescription)"
@@ -614,7 +622,17 @@ public final class AppModel {
             self?.startAutoPlaceCoversIfEnabled()
             // The cancelled indexer may still be winding down; start once it has.
             if let visualIndexTask = self?.visualIndexTask { _ = await visualIndexTask.value }
-            self?.startVisualIndexIfEnabled()
+            if let self {
+                let didCompleteScan = self.scanState?.wasCancelled == false && self.scanState?.error == nil
+                if didCompleteScan {
+                    self.shouldRunPostcardStagesAfterVisual = true
+                }
+                self.startVisualIndexIfEnabled()
+                if didCompleteScan && self.visualIndexTask == nil {
+                    self.shouldRunPostcardStagesAfterVisual = false
+                    self.startPostcardStagesBCIfNeeded()
+                }
+            }
         }
     }
 
@@ -840,7 +858,7 @@ public final class AppModel {
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
         panel.message = legacy ? "Choose travel_data.json from the Python app (python_code/data)"
-                               : "Choose a library file exported from Travel Location Extractor"
+                               : "Choose a library file exported from Postcard"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let settings = self.settings.scan
         Task { [weak self] in

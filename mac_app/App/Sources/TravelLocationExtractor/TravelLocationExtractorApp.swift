@@ -14,7 +14,7 @@ struct TravelLocationExtractorApp: App {
     @State private var model = AppModel()
 
     var body: some Scene {
-        Window("Travel Location Extractor", id: "main") {
+        Window("Postcard", id: "main") {
             Group {
                 switch model.settings.uiVersion {
                 case .v1:
@@ -151,7 +151,7 @@ struct ContentView: View {
         .sheet(item: $model.momentPlayback) { playback in
             MomentPlayerView(playback: playback).environment(model)
         }
-        .alert("Travel Location Extractor",
+        .alert("Postcard",
                isPresented: Binding(get: { model.alertMessage != nil }, set: { if !$0 { model.alertMessage = nil } })) {
             Button("OK") { model.alertMessage = nil }
         } message: {
@@ -165,7 +165,7 @@ struct AppCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
-            Button("About Travel Location Extractor") { model.showAbout = true }
+            Button("About Postcard") { model.showAbout = true }
         }
         CommandGroup(replacing: .help) {
             Button("Privacy & Safety FAQ") { model.showFAQ = true }

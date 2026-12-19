@@ -9,7 +9,7 @@ public struct LibraryHomeView: View {
     @Environment(AppModel.self) private var model
 
     public let searchQuery: String
-    public let mediaKind: MediaKindFilter
+    @Binding public var mediaFilter: PostcardMediaFilter
     public let onOpenDetail: (_ mediaID: Int64, _ contextIDs: [Int64]) -> Void
     public let onOpenDetailWithMoments: ((_ mediaID: Int64, _ contextIDs: [Int64], _ matchedMoments: [Double]) -> Void)?
 
@@ -32,15 +32,17 @@ public struct LibraryHomeView: View {
 
     public init(
         searchQuery: String,
-        mediaKind: MediaKindFilter,
+        mediaFilter: Binding<PostcardMediaFilter>,
         onOpenDetail: @escaping (_ mediaID: Int64, _ contextIDs: [Int64]) -> Void,
         onOpenDetailWithMoments: ((_ mediaID: Int64, _ contextIDs: [Int64], _ matchedMoments: [Double]) -> Void)? = nil
     ) {
         self.searchQuery = searchQuery
-        self.mediaKind = mediaKind
+        self._mediaFilter = mediaFilter
         self.onOpenDetail = onOpenDetail
         self.onOpenDetailWithMoments = onOpenDetailWithMoments
     }
+
+    private var mediaKind: MediaKindFilter { mediaFilter.gridKindFilter }
 
     private var activeFilter: MediaGridFilter {
         model.makeMediaGridFilter(
@@ -91,18 +93,19 @@ public struct LibraryHomeView: View {
                 }
                 return
             }
-            try? await Task.sleep(for: .milliseconds(150))
-            guard !Task.isCancelled else { return }
             let wasEmpty = debouncedQuery.isEmpty
             debouncedQuery = trimmed
             if wasEmpty {
                 sort = .bestMatch
             }
         }
+        .task { model.startAspectBackfillIfNeeded() }
         .task(id: metadataKey) {
             if debouncedQuery.isEmpty {
                 let next = await model.loadGridMetadata(filter: activeFilter, sort: sort.mediaGridSort)
                 guard !Task.isCancelled else { return }
+                // Indexing posts reloads every few items without changing the grid; a reset would flicker and scroll to top.
+                if hasLoadedOnce, next == metadata, hybridResult == .empty { return }
                 hybridResult = .empty
                 metadata = next
                 hasLoadedOnce = true
@@ -116,8 +119,9 @@ public struct LibraryHomeView: View {
             } else {
                 let result = await model.searchHybrid(query: debouncedQuery, filter: activeFilter, sort: sort)
                 guard !Task.isCancelled else { return }
-                hybridResult = result
                 let next = PostcardGridMetadata(totalCount: result.rows.count, yearOffsets: result.yearOffsets)
+                if hasLoadedOnce, result == hybridResult, next == metadata { return }
+                hybridResult = result
                 metadata = next
                 hasLoadedOnce = true
                 reloadToken &+= 1
@@ -142,65 +146,77 @@ public struct LibraryHomeView: View {
     private var controlsRow: some View {
         HStack(spacing: 10) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    dateFilterButton
+                PostcardGlassGroup(spacing: 10) {
+                    HStack(spacing: 8) {
+                        mediaFilterControl
 
-                    Picker("Sort", selection: $sort) {
-                        if !debouncedQuery.isEmpty {
-                            Text("Best match").tag(PostcardGridSort.bestMatch)
+                        dateFilterButton
+
+                        Menu {
+                            Picker("Sort", selection: $sort) {
+                                if !debouncedQuery.isEmpty {
+                                    Text("Best match").tag(PostcardGridSort.bestMatch)
+                                }
+                                Text("Newest first").tag(PostcardGridSort.newestFirst)
+                                Text("Oldest first").tag(PostcardGridSort.oldestFirst)
+                            }
+                            .pickerStyle(.inline)
+                        } label: {
+                            PostcardGlassLabel(title: sortTitle, systemImage: "arrow.up.arrow.down", chevron: true)
                         }
-                        Text("Newest first").tag(PostcardGridSort.newestFirst)
-                        Text("Oldest first").tag(PostcardGridSort.oldestFirst)
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .controlSize(.small)
-                    .frame(width: 126)
-                    .help("Sort order")
+                        .menuStyle(.button)
+                        .buttonStyle(.plain)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("Sort order")
 
-                    Toggle(isOn: $groupByDay) {
-                        Label("Group by day", systemImage: "calendar.day.timeline.left")
-                    }
-                    .toggleStyle(.button)
-                    .controlSize(.small)
-                    .disabled(sort == .bestMatch)
-                    .help("Group items into day sections")
+                        Button { groupByDay.toggle() } label: {
+                            PostcardGlassLabel(title: "Group by day", systemImage: "calendar.day.timeline.left", active: groupByDay)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(sort == .bestMatch)
+                        .help("Group items into day sections")
 
-                    Toggle(isOn: $includeHidden) {
-                        Label("Include hidden", systemImage: "eye.slash")
-                    }
-                    .toggleStyle(.button)
-                    .controlSize(.small)
-                    .help("Include hidden photos and videos")
+                        Button { includeHidden.toggle() } label: {
+                            PostcardGlassLabel(title: "Hidden", systemImage: includeHidden ? "eye" : "eye.slash", active: includeHidden)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Include hidden photos and videos")
 
-                    Picker("GPS", selection: $gpsFilter) {
-                        Text("All GPS").tag(GPSLocationFilter.all)
-                        Text("Real GPS").tag(GPSLocationFilter.realOnly)
-                        Text("With inferred").tag(GPSLocationFilter.withInferred)
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .controlSize(.small)
-                    .frame(width: 124)
-                    .help("Filter by GPS availability")
+                        Menu {
+                            Picker("GPS", selection: $gpsFilter) {
+                                Text("All GPS").tag(GPSLocationFilter.all)
+                                Text("Real GPS").tag(GPSLocationFilter.realOnly)
+                                Text("With inferred").tag(GPSLocationFilter.withInferred)
+                            }
+                            .pickerStyle(.inline)
+                        } label: {
+                            PostcardGlassLabel(title: gpsTitle, systemImage: "location", chevron: true, active: gpsFilter != .all)
+                        }
+                        .menuStyle(.button)
+                        .buttonStyle(.plain)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("Filter by GPS availability")
 
-                    Divider()
-                        .frame(height: 18)
-
-                    HStack(spacing: 6) {
-                        Image(systemName: "photo")
-                            .font(.caption2)
-                            .foregroundStyle(PostcardTheme.secondaryInk)
-                        Slider(value: $thumbnailSide, in: 64...256)
-                            .frame(width: 96)
-                            .controlSize(.small)
-                            .help("Thumbnail size")
-                        Image(systemName: "photo")
-                            .font(.callout)
-                            .foregroundStyle(PostcardTheme.secondaryInk)
+                        HStack(spacing: 6) {
+                            Image(systemName: "photo")
+                                .font(.caption2)
+                                .foregroundStyle(PostcardTheme.secondaryInk)
+                            Slider(value: $thumbnailSide, in: 64...256)
+                                .frame(width: 96)
+                                .controlSize(.small)
+                                .help("Thumbnail size")
+                            Image(systemName: "photo")
+                                .font(.callout)
+                                .foregroundStyle(PostcardTheme.secondaryInk)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .postcardGlass()
                     }
+                    .padding(.vertical, 1)
                 }
-                .padding(.vertical, 1)
             }
 
             Text(matchCountLabel)
@@ -214,26 +230,47 @@ public struct LibraryHomeView: View {
         .background(PostcardTheme.topBarBackground.opacity(0.65))
     }
 
+    private var mediaFilterControl: some View {
+        HStack(spacing: 2) {
+            ForEach(PostcardMediaFilter.allCases) { item in
+                let selected = mediaFilter == item
+                Button { mediaFilter = item } label: {
+                    Text(item.label)
+                        .font(.callout.weight(selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? PostcardTheme.activePillInk : PostcardTheme.primaryInk)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(selected ? PostcardTheme.activePillFill : Color.clear, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .postcardGlass()
+    }
+
+    private var sortTitle: String {
+        switch sort {
+        case .bestMatch: "Best match"
+        case .newestFirst: "Newest first"
+        case .oldestFirst: "Oldest first"
+        }
+    }
+
+    private var gpsTitle: String {
+        switch gpsFilter {
+        case .all: "All GPS"
+        case .realOnly: "Real GPS"
+        case .withInferred: "With inferred"
+        }
+    }
+
     private var dateFilterButton: some View {
         Button {
             showDateFilter.toggle()
         } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "calendar")
-                Text(dateFilterTitle)
-            }
-            .font(.callout.weight(model.filter.isActive ? .semibold : .regular))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .foregroundStyle(model.filter.isActive ? PostcardTheme.activePillInk : PostcardTheme.primaryInk)
-            .background(
-                model.filter.isActive ? PostcardTheme.activePillFill : PostcardTheme.secondarySurface,
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(PostcardTheme.hairlineBorder, lineWidth: 1)
-            )
+            PostcardGlassLabel(title: dateFilterTitle, systemImage: "calendar", active: model.filter.isActive)
         }
         .buttonStyle(.plain)
         .popover(isPresented: $showDateFilter, arrowEdge: .bottom) {

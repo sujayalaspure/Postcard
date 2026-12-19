@@ -46,7 +46,7 @@ public final class ThumbnailLoader: @unchecked Sendable {
         memory.countLimit = 2_500
         memory.totalCostLimit = 256 * 1_024 * 1_024
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-        let dir = base?.appendingPathComponent("Travel Location Extractor/Thumbnails", isDirectory: true)
+        let dir = base?.appendingPathComponent("Postcard/Thumbnails", isDirectory: true)
         if let dir { try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
         directory = dir
     }

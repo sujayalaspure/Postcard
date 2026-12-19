@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds "Travel Location Extractor.app" from the App SwiftPM package and signs it.
+# Builds "Postcard.app" from the App SwiftPM package and signs it.
 #
 #   Scripts/build_app.sh            release build into mac_app/build/
 #   Scripts/build_app.sh --debug    debug build (faster, for trying changes)
@@ -12,7 +12,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP_PKG="$ROOT/App"
 OUT="$ROOT/build"
-NAME="Travel Location Extractor"
+NAME="Postcard"
 BUNDLE_ID="com.sujayalaspure.TravelLocationExtractor"
 VERSION="0.2.0"
 CONFIG="release"
@@ -106,7 +106,11 @@ else
 fi
 codesign --verify --deep --strict "$APP"
 
+# Copy (not move) into /Applications so build/ stays intact.
+rm -rf "/Applications/$NAME.app"
+cp -R "$APP" /Applications/
+
 echo ""
 echo "Built: $APP"
 echo "Run:   open \"$APP\""
-echo "Install: drag it into /Applications"
+echo "Installed: /Applications/$NAME.app"

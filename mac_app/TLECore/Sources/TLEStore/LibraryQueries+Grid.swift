@@ -117,6 +117,21 @@ enum MediaGridQuery {
         return try Row.fetchAll(db, sql: sql, arguments: StatementArguments(allArgs)).map(gridRow(from:))
     }
 
+    /// width / height of every item in grid order (0 = unknown), so a justified layout can place
+    /// rows before their pages are loaded.
+    static func aspects(_ db: Database, filter: MediaGridFilter, sort: MediaGridSort) throws -> [Float] {
+        let (clauses, args) = whereComponents(for: filter)
+        let whereSQL = clauses.isEmpty ? "" : " WHERE " + clauses.joined(separator: " AND ")
+        let orderSQL = sort == .newestFirst
+            ? "ORDER BY m.captured_local IS NULL ASC, m.captured_local DESC, m.id DESC"
+            : "ORDER BY m.captured_local IS NULL ASC, m.captured_local ASC, m.id ASC"
+        let rows = try Row.fetchCursor(db, sql: "SELECT COALESCE(m.aspect, 0) FROM media m\(whereSQL) \(orderSQL)",
+                                       arguments: StatementArguments(args))
+        var out: [Float] = []
+        while let row = try rows.next() { out.append(Float(row[0] as Double)) }
+        return out
+    }
+
     static func count(_ db: Database, filter: MediaGridFilter) throws -> Int {
         let (clauses, args) = whereComponents(for: filter)
         let whereSQL = clauses.isEmpty ? "" : " WHERE " + clauses.joined(separator: " AND ")
@@ -201,7 +216,7 @@ enum MediaGridQuery {
     static let gridColumns = """
         m.id, m.path, m.kind, m.size, m.mtime, m.captured_local, m.duration_sec,
         m.gps_source, m.location_overridden, m.is_favorite, m.is_hidden,
-        m.place_id, p.name AS place_name
+        m.place_id, p.name AS place_name, m.aspect
         """
 
     static func gridRow(from row: Row) -> MediaGridRow {
@@ -220,7 +235,8 @@ enum MediaGridQuery {
             isFavorite: (row["is_favorite"] as Int64? ?? 0) != 0,
             isHidden: (row["is_hidden"] as Int64? ?? 0) != 0,
             placeID: row["place_id"],
-            placeName: row["place_name"]
+            placeName: row["place_name"],
+            aspect: row["aspect"]
         )
     }
 }
@@ -234,6 +250,15 @@ extension LibraryQueries {
     ) throws -> [MediaGridRow] {
         try readPool.read { db in
             try MediaGridQuery.fetchPage(db, filter: filter, sort: sort, limit: limit, offset: offset)
+        }
+    }
+
+    public func mediaAspects(
+        filter: MediaGridFilter = MediaGridFilter(),
+        sort: MediaGridSort = .newestFirst
+    ) throws -> [Float] {
+        try readPool.read { db in
+            try MediaGridQuery.aspects(db, filter: filter, sort: sort)
         }
     }
 
@@ -281,6 +306,15 @@ extension LibraryStore {
         }
     }
 
+    public func mediaAspects(
+        filter: MediaGridFilter = MediaGridFilter(),
+        sort: MediaGridSort = .newestFirst
+    ) throws -> [Float] {
+        try pool.read { db in
+            try MediaGridQuery.aspects(db, filter: filter, sort: sort)
+        }
+    }
+
     public func countMedia(filter: MediaGridFilter = MediaGridFilter()) throws -> Int {
         try pool.read { db in
             try MediaGridQuery.count(db, filter: filter)
@@ -322,9 +356,7 @@ extension LibraryStore {
 
     static func rebuildMediaFTS(_ db: Database, mediaID: Int64) throws {
         try db.execute(sql: "DELETE FROM media_fts WHERE rowid = ?", arguments: [mediaID])
-        if db.changesCount == 0 {
-            try db.execute(sql: "DELETE FROM media_fts WHERE media_id = ?", arguments: [mediaID])
-        }
+        // rows are always inserted with rowid = media id; a media_id scan here made the v4 migration O(n²)
 
         guard let row = try Row.fetchOne(db, sql: """
             SELECT m.id, m.path, m.story_text, m.transcript_text, m.ocr_text, p.name AS place_name

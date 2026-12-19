@@ -7,31 +7,37 @@ import TLEModels
 /// - Lists added folders with live connected / offline drive status
 /// - Shows indexing progress split across Metadata & GPS, Vision & Embeddings, Audio & Speech, and VLM Story
 /// - Provides Start / Pause / Cancel controls
-/// - Lists detected cameras with signed per-camera clock offset controls and GPS re-inference
 public struct DrivesIndexingPopover: View {
     @Environment(AppModel.self) private var model
 
     @State private var visualStatus: VisualIndexStatus?
     @State private var stageStats = V2PipelineStageStats.empty
-    @State private var cameraOffsets: [CameraOffsetItem] = []
-    @State private var offsetDrafts: [String: String] = [:]
     @State private var liveOnlineByPath: [String: Bool] = [:]
-    @State private var isUpdatingCamera: String?
-    @State private var isRerunningGPS = false
-    @State private var gpsResultBanner: String?
     @State private var pendingRemoval: FolderStatus?
 
     public init() {}
 
     private var isPipelineRunning: Bool {
-        model.isScanning || model.isVisualIndexing || model.visualIndexState != nil
+        model.isScanning
+            || model.isVisualIndexing
+            || model.visualIndexState != nil
+            || model.isPostcardPipelineRunning
+            || model.postcardPipelineState != nil
+    }
+
+    private var hasPendingWork: Bool {
+        (visualStatus?.pendingMedia ?? 0) > 0
+            || stageStats.audioIndexedVideos < stageStats.totalVideos
+            || stageStats.vlmIndexedMedia < stageStats.totalMedia
     }
 
     private var refreshKey: String {
         let scanDone = model.scanState?.progress.filesDone ?? -1
         let visualDone = model.visualIndexState?.done ?? -1
+        let pipelineStage = model.postcardPipelineState?.stage.rawValue ?? "idle"
+        let pipelineDone = model.postcardPipelineState?.done ?? -1
         let total = model.libraryStatus?.totalMedia ?? 0
-        return "\(model.folders.count):\(total):\(model.isScanning):\(scanDone / 25):\(model.isVisualIndexing):\(visualDone / 10)"
+        return "\(model.folders.count):\(total):\(model.isScanning):\(scanDone / 25):\(model.isVisualIndexing):\(visualDone / 10):\(model.isPostcardPipelineRunning):\(pipelineStage):\(pipelineDone / 2)"
     }
 
     public var body: some View {
@@ -43,7 +49,6 @@ public struct DrivesIndexingPopover: View {
                 VStack(alignment: .leading, spacing: 14) {
                     drivesSection
                     pipelineSection
-                    cameraOffsetsSection
                 }
                 .padding(14)
             }
@@ -256,6 +261,10 @@ public struct DrivesIndexingPopover: View {
                     scanOutcomeBanner(state)
                 }
 
+                if let notice = model.postcardPipelineNotice, !notice.isEmpty {
+                    pipelineNoticeBanner(notice)
+                }
+
                 Divider().overlay(PostcardTheme.hairlineBorder)
 
                 stageMetadataRow
@@ -272,7 +281,7 @@ public struct DrivesIndexingPopover: View {
                 startOrResumePipeline()
             } label: {
                 Label(
-                    (visualStatus?.pendingMedia ?? 0) > 0 && (model.libraryStatus?.totalMedia ?? 0) > 0
+                    hasPendingWork && (model.libraryStatus?.totalMedia ?? 0) > 0
                         ? "Start / Resume"
                         : "Scan & Index",
                     systemImage: "play.fill"
@@ -290,7 +299,7 @@ public struct DrivesIndexingPopover: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
-            .disabled(!model.isVisualIndexing && model.visualIndexState == nil)
+            .disabled(!model.isVisualIndexing && model.visualIndexState == nil && !model.isPostcardPipelineRunning && model.postcardPipelineState == nil)
 
             Button(role: .destructive) {
                 cancelPipeline()
@@ -303,6 +312,21 @@ public struct DrivesIndexingPopover: View {
 
             Spacer()
         }
+    }
+
+    private func pipelineNoticeBanner(_ notice: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "info.circle")
+                .foregroundStyle(PostcardTheme.inferredAccent)
+            Text(notice)
+                .font(.caption)
+                .lineLimit(3)
+            Spacer()
+            Button("Dismiss") { model.dismissPostcardPipelineNotice() }
+                .controlSize(.mini)
+        }
+        .padding(8)
+        .background(PostcardTheme.secondarySurface.opacity(0.7), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 
     @ViewBuilder
@@ -386,7 +410,7 @@ public struct DrivesIndexingPopover: View {
             done = live.done
             total = max(live.total, 1)
             let speed = live.filesPerSecond > 0 ? String(format: " · %.1f/s", live.filesPerSecond) : ""
-            detail = "\(live.done.formatted())/\(live.total.formatted()) files · \(live.frames.formatted()) frames\(speed)"
+            detail = "\(live.done.formatted())/\(live.total.formatted()) files · \(live.frames.formatted()) frames\(speed)\(Self.etaText(live.filesPerSecond > 0 ? Double(live.total - live.done) / live.filesPerSecond : nil))"
         } else if !model.settings.visualSearchEnabled {
             done = 0
             total = 1
@@ -420,9 +444,13 @@ public struct DrivesIndexingPopover: View {
     }
 
     private var stageAudioRow: some View {
-        let total = stageStats.totalVideos
-        let done = stageStats.audioIndexedVideos
+        let liveAudio = model.postcardPipelineState?.stage == .audio ? model.postcardPipelineState : nil
+        let total = liveAudio.map { max($0.total, 1) } ?? stageStats.totalVideos
+        let done = liveAudio?.done ?? stageStats.audioIndexedVideos
         let detail: String = {
+            if let liveAudio {
+                return "\(liveAudio.done.formatted())/\(liveAudio.total.formatted()) clips\(Self.etaText(liveAudio.etaSeconds)) · Sound & WhisperKit"
+            }
             if total == 0 { return "No video clips in library" }
             if done >= total { return "\(done.formatted())/\(total.formatted()) clips indexed" }
             return "\(done.formatted())/\(total.formatted()) clips · Sound & WhisperKit"
@@ -432,14 +460,18 @@ public struct DrivesIndexingPopover: View {
             title: "3. Audio & Speech",
             detail: detail,
             fraction: total > 0 ? Double(min(done, total)) / Double(total) : 0,
-            isActive: false
+            isActive: liveAudio != nil
         )
     }
 
     private var stageVLMRow: some View {
-        let total = stageStats.totalMedia
-        let done = stageStats.vlmIndexedMedia
+        let liveVLM = model.postcardPipelineState?.stage == .vlm ? model.postcardPipelineState : nil
+        let total = liveVLM.map { max($0.total, 1) } ?? stageStats.totalMedia
+        let done = liveVLM?.done ?? stageStats.vlmIndexedMedia
         let detail: String = {
+            if let liveVLM {
+                return "\(liveVLM.done.formatted())/\(liveVLM.total.formatted()) items\(Self.etaText(liveVLM.etaSeconds)) · \(model.settings.vlmVariant.shortName)"
+            }
             if total == 0 { return "Waiting for scan" }
             return "\(done.formatted())/\(total.formatted()) items · \(model.settings.vlmVariant.shortName)"
         }()
@@ -448,7 +480,7 @@ public struct DrivesIndexingPopover: View {
             title: "4. VLM Story",
             detail: detail,
             fraction: total > 0 ? Double(min(done, total)) / Double(total) : 0,
-            isActive: false
+            isActive: liveVLM != nil
         )
     }
 
@@ -484,138 +516,6 @@ public struct DrivesIndexingPopover: View {
         }
     }
 
-    // MARK: - Per-Camera Clock Offsets
-
-    private var cameraOffsetsSection: some View {
-        sectionCard(title: "Per-Camera Clock Offsets", icon: "camera.aperture") {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Fix clock drift (e.g. -05:30 or +00:14) for cameras without synced UTC, then re-run GPS inference.")
-                    .font(.caption)
-                    .foregroundStyle(PostcardTheme.secondaryInk)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                if cameraOffsets.isEmpty {
-                    Text("No camera models detected yet. Scan a folder to detect cameras.")
-                        .font(.caption)
-                        .foregroundStyle(PostcardTheme.secondaryInk)
-                        .padding(.vertical, 4)
-                } else {
-                    VStack(spacing: 8) {
-                        ForEach(cameraOffsets) { item in
-                            cameraOffsetRow(item)
-                        }
-                    }
-                }
-
-                HStack(spacing: 8) {
-                    Button {
-                        Task { await triggerGPSInference() }
-                    } label: {
-                        HStack(spacing: 5) {
-                            if isRerunningGPS {
-                                ProgressView().controlSize(.mini)
-                            } else {
-                                Image(systemName: "location.magnifyingglass")
-                            }
-                            Text("Re-run GPS Inference")
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(model.isScanning || isRerunningGPS || model.folders.isEmpty)
-
-                    if let gpsResultBanner {
-                        Text(gpsResultBanner)
-                            .font(.caption2)
-                            .foregroundStyle(PostcardTheme.secondaryInk)
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                }
-            }
-        }
-    }
-
-    private func cameraOffsetRow(_ item: CameraOffsetItem) -> some View {
-        let draftBinding = Binding<String>(
-            get: { offsetDrafts[item.cameraModel] ?? CameraOffsetFormatter.format(seconds: item.offsetSeconds) },
-            set: { offsetDrafts[item.cameraModel] = $0 }
-        )
-        let parsedDraft = CameraOffsetFormatter.parse(draftBinding.wrappedValue)
-        let isDirty = parsedDraft != nil && parsedDraft != item.offsetSeconds
-        let isBusy = isUpdatingCamera == item.cameraModel
-
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Text(item.cameraModel)
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(PostcardTheme.primaryInk)
-                    .lineLimit(1)
-                Spacer()
-                Text("\(item.mediaCount.formatted()) items")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(PostcardTheme.secondaryInk)
-                Text(CameraOffsetFormatter.format(seconds: item.offsetSeconds))
-                    .font(.caption2.monospacedDigit().weight(.semibold))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .foregroundStyle(item.offsetSeconds == 0 ? PostcardTheme.secondaryInk : PostcardPalette.night)
-                    .background(
-                        item.offsetSeconds == 0 ? PostcardTheme.mutedPillFill : PostcardTheme.activePillFill,
-                        in: Capsule()
-                    )
-            }
-
-            HStack(spacing: 5) {
-                nudgeButton("-1h", delta: -3600, item: item, disabled: isBusy)
-                nudgeButton("-15m", delta: -900, item: item, disabled: isBusy)
-
-                TextField("+00:00", text: draftBinding)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.caption.monospacedDigit())
-                    .frame(width: 78)
-                    .onSubmit {
-                        if let secs = CameraOffsetFormatter.parse(draftBinding.wrappedValue) {
-                            Task { await applyOffset(cameraModel: item.cameraModel, seconds: secs) }
-                        }
-                    }
-
-                nudgeButton("+15m", delta: 900, item: item, disabled: isBusy)
-                nudgeButton("+1h", delta: 3600, item: item, disabled: isBusy)
-
-                Spacer()
-
-                if isDirty, let parsedDraft {
-                    Button("Apply") {
-                        Task { await applyOffset(cameraModel: item.cameraModel, seconds: parsedDraft) }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(PostcardTheme.routeAccent)
-                    .controlSize(.mini)
-                    .disabled(isBusy)
-                } else if item.offsetSeconds != 0 {
-                    Button("Reset") {
-                        Task { await applyOffset(cameraModel: item.cameraModel, seconds: 0) }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                    .disabled(isBusy)
-                }
-            }
-        }
-        .padding(8)
-        .background(PostcardTheme.secondarySurface.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-    }
-
-    private func nudgeButton(_ title: String, delta: Int, item: CameraOffsetItem, disabled: Bool) -> some View {
-        Button(title) {
-            Task { await applyOffset(cameraModel: item.cameraModel, seconds: item.offsetSeconds + delta) }
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.mini)
-        .disabled(disabled)
-    }
-
     // MARK: - Section Container
 
     private func sectionCard<Content: View>(
@@ -648,16 +548,11 @@ public struct DrivesIndexingPopover: View {
         await refreshLiveAvailability()
         async let vStatus = model.visualIndexStatus()
         async let sStats = model.loadV2PipelineStageStats()
-        async let offsets = model.loadCameraOffsets()
 
-        let (vs, st, cams) = await (vStatus, sStats, offsets)
+        let (vs, st) = await (vStatus, sStats)
         guard !Task.isCancelled else { return }
         visualStatus = vs
         stageStats = st
-        cameraOffsets = cams
-        for cam in cams where offsetDrafts[cam.cameraModel] == nil {
-            offsetDrafts[cam.cameraModel] = CameraOffsetFormatter.format(seconds: cam.offsetSeconds)
-        }
     }
 
     private func refreshLiveAvailability() async {
@@ -676,45 +571,35 @@ public struct DrivesIndexingPopover: View {
     private func startOrResumePipeline() {
         let totalMedia = model.libraryStatus?.totalMedia ?? 0
         if totalMedia == 0 {
-            model.startScan()
-        } else if (visualStatus?.pendingMedia ?? 0) > 0 {
-            if !model.settings.visualSearchEnabled {
+            model.startPostcardPipeline(rescan: true)
+        } else if hasPendingWork {
+            if (visualStatus?.pendingMedia ?? 0) > 0 && !model.settings.visualSearchEnabled {
                 model.settings.visualSearchEnabled = true
             }
-            model.startVisualIndexIfEnabled()
+            model.startPostcardPipeline(rescan: false)
         } else {
-            model.startScan()
+            model.startPostcardPipeline(rescan: true)
         }
     }
 
     private func pausePipeline() {
         model.cancelVisualIndex()
+        model.cancelPostcardPipeline()
     }
 
     private func cancelPipeline() {
         model.cancelVisualIndex()
+        model.cancelPostcardPipeline()
         model.cancelScan()
     }
 
-    private func applyOffset(cameraModel: String, seconds: Int) async {
-        isUpdatingCamera = cameraModel
-        gpsResultBanner = nil
-        let ok = await model.updateCameraOffset(cameraModel: cameraModel, offsetSeconds: seconds)
-        isUpdatingCamera = nil
-        if ok {
-            offsetDrafts[cameraModel] = CameraOffsetFormatter.format(seconds: seconds)
-            cameraOffsets = await model.loadCameraOffsets()
-        }
-    }
-
-    private func triggerGPSInference() async {
-        isRerunningGPS = true
-        gpsResultBanner = nil
-        let result = await model.rerunGPSInference()
-        isRerunningGPS = false
-        if let result {
-            gpsResultBanner = "Updated \(result.placeCount.formatted()) places"
-        }
+    private static func etaText(_ seconds: TimeInterval?) -> String {
+        guard let seconds, seconds.isFinite, seconds > 0 else { return "" }
+        let f = DateComponentsFormatter()
+        f.allowedUnits = seconds >= 3600 ? [.day, .hour, .minute] : [.minute, .second]
+        f.unitsStyle = .abbreviated
+        f.maximumUnitCount = 2
+        return f.string(from: seconds).map { " · ~\($0) left" } ?? ""
     }
 
     private static func folderName(_ path: String) -> String {

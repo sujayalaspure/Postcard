@@ -114,9 +114,19 @@ public struct PostcardTripsView: View {
         importedRoutes.filter { !hiddenRouteIDs.contains($0.id) }
     }
 
+    /// Stop last reached with the trip card arrows; a place can be visited more than once per trip.
+    @State private var tripStopIndex: Int?
+
+    private func currentStopIndex(in trip: Trip) -> Int? {
+        guard let placeID = model.selectedPlaceID else { return nil }
+        if let i = tripStopIndex, trip.stops.indices.contains(i), trip.stops[i].placeID == placeID { return i }
+        return trip.stops.firstIndex { $0.placeID == placeID }
+    }
+
     private var focusedTrip: Trip? {
-        guard model.settings.showRoute else { return nil }
-        return model.focusedTrip(in: model.trips)
+        // Only an explicitly chosen trip focuses the map; selecting a place keeps all places visible.
+        guard model.settings.showRoute, let id = model.selectedTripID else { return nil }
+        return model.trips.first { $0.id == id }
     }
 
     private struct MapDataKey: Equatable {
@@ -270,143 +280,104 @@ public struct PostcardTripsView: View {
 
         return HStack(spacing: 10) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    // All / Photos / Videos
-                    Picker("Media", selection: $localMediaKind) {
-                        Text("All").tag(MediaKindFilter.all)
-                        Text("Photos").tag(MediaKindFilter.photos)
-                        Text("Videos").tag(MediaKindFilter.videos)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 176)
-
-                    // Place search
-                    HStack(spacing: 5) {
-                        Image(systemName: "mappin.and.ellipse")
-                            .font(.caption)
-                            .foregroundStyle(PostcardTheme.secondaryInk)
-                        TextField("Filter places…", text: $placeSearch)
-                            .textFieldStyle(.plain)
-                            .frame(width: 140)
-                        if !placeSearch.isEmpty {
-                            Button {
-                                placeSearch = ""
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(PostcardTheme.secondaryInk)
+                PostcardGlassGroup(spacing: 10) {
+                    HStack(spacing: 8) {
+                        // All / Photos / Videos
+                        HStack(spacing: 2) {
+                            ForEach([MediaKindFilter.all, .photos, .videos], id: \.self) { kind in
+                                let selected = localMediaKind == kind
+                                Button { localMediaKind = kind } label: {
+                                    Text(kind == .all ? "All" : kind == .photos ? "Photos" : "Videos")
+                                        .font(.callout.weight(selected ? .semibold : .medium))
+                                        .foregroundStyle(selected ? PostcardTheme.activePillInk : PostcardTheme.primaryInk)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(selected ? PostcardTheme.activePillFill : Color.clear, in: Capsule())
+                                        .contentShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(PostcardTheme.cardSurface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(PostcardTheme.hairlineBorder, lineWidth: 1))
+                        .padding(3)
+                        .postcardGlass()
 
-                    // Dates popover reusing V1 FiltersView
-                    datesPopoverButton
-
-                    // Include inferred toggle
-                    Toggle(isOn: $includeInferred) {
-                        HStack(spacing: 4) {
-                            Text("?")
-                                .font(.system(size: 10, weight: .heavy))
-                                .foregroundStyle(PostcardPalette.night)
-                                .frame(width: 14, height: 14)
-                                .background(PostcardPalette.sunsetOrange, in: Circle())
-                            Text("Include inferred")
+                        // Place search
+                        HStack(spacing: 6) {
+                            Image(systemName: "mappin.and.ellipse")
+                                .font(.callout)
+                                .foregroundStyle(PostcardTheme.secondaryInk)
+                            TextField("Filter places…", text: $placeSearch)
+                                .textFieldStyle(.plain)
+                                .frame(width: 150)
+                            if !placeSearch.isEmpty {
+                                Button {
+                                    placeSearch = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(PostcardTheme.secondaryInk)
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
-                    }
-                    .toggleStyle(.button)
-                    .controlSize(.small)
-                    .help("Show or hide inferred GPS locations")
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .postcardGlass()
 
-                    // Route toggle
-                    Toggle(isOn: $model.settings.showRoute) {
-                        Label("Route", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
-                    }
-                    .toggleStyle(.button)
-                    .controlSize(.small)
-                    .help("Show day-colored trip routes")
+                        // Dates popover reusing V1 FiltersView
+                        datesPopoverButton
 
-                    // Select Zone button
-                    Toggle(isOn: $isSelectingZone) {
-                        Label(isSelectingZone ? "Drag Zone…" : "Select Zone", systemImage: "rectangle.dashed")
-                    }
-                    .toggleStyle(.button)
-                    .controlSize(.small)
-                    .tint(PostcardPalette.sunsetOrange)
-                    .help("Drag a rectangle on the map to filter items in a zone")
+                        glassToggle("Include inferred", systemImage: "questionmark.circle", isOn: $includeInferred,
+                                    help: "Show or hide inferred GPS locations")
 
-                    if activeZone != nil {
-                        Button("Clear Zone") { clearZone() }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                    }
+                        glassToggle("Route", systemImage: "point.topleft.down.to.point.bottomright.curvepath",
+                                    isOn: $model.settings.showRoute, help: "Show day-colored trip routes")
 
-                    // Trips drawer toggle
-                    Toggle(isOn: Binding(
-                        get: { showTripsSidebar && drawerTarget == nil },
-                        set: { open in
-                            withAnimation(.ui(reduceMotion, 0.16)) {
-                                if open {
-                                    drawerTarget = nil
-                                    showTripsSidebar = true
-                                    model.settings.showRoute = true
-                                } else {
-                                    showTripsSidebar = false
+                        glassToggle("Dots", systemImage: "circle.grid.3x3", isOn: Binding(
+                            get: { model.settings.markerStyle == .dots },
+                            set: { model.settings.markerStyle = $0 ? .dots : .pins }
+                        ), help: "Switch between the default map and the dots view")
+
+                        // Trips drawer toggle
+                        glassToggle("Trips", systemImage: "suitcase.rolling", isOn: Binding(
+                            get: { showTripsSidebar && drawerTarget == nil },
+                            set: { open in
+                                withAnimation(.ui(reduceMotion, 0.16)) {
+                                    if open {
+                                        drawerTarget = nil
+                                        showTripsSidebar = true
+                                        model.settings.showRoute = true
+                                    } else {
+                                        showTripsSidebar = false
+                                    }
                                 }
                             }
-                        }
-                    )) {
-                        Label("Trips", systemImage: "suitcase.rolling")
-                    }
-                    .toggleStyle(.button)
-                    .controlSize(.small)
-                    .help("Open Trips panel")
+                        ), help: "Open Trips panel")
 
-                    // GPX / Timeline Import
-                    Button {
-                        importRoute()
-                    } label: {
-                        Label("Import Route", systemImage: "square.and.arrow.down")
+                        // GPX / Timeline Import
+                        Button { importRoute() } label: {
+                            PostcardGlassLabel(title: "Import Route", systemImage: "square.and.arrow.down")
+                        }
+                        .buttonStyle(.plain)
+                        .help("Import a .gpx track or Google Timeline .json file")
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .help("Import a .gpx track or Google Timeline .json file")
+                    .padding(.vertical, 1)
                 }
-                .padding(.vertical, 1)
             }
 
-            Spacer(minLength: 4)
+            PostcardGlassGroup(spacing: 8) {
+                HStack(spacing: 8) {
+                    Button { zoomRequest = .fitPlaces(displayedPlaces) } label: {
+                        PostcardGlassLabel(title: "Fit", systemImage: "arrow.up.left.and.down.right.magnifyingglass")
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(displayedPlaces.isEmpty)
+                    .help("Fit all filtered places")
 
-            HStack(spacing: 6) {
-                Button {
-                    zoomRequest = .fitPlaces(displayedPlaces)
-                } label: {
-                    Image(systemName: "arrow.up.left.and.down.right.magnifyingglass")
+                    Button { model.showRecapPoster = true } label: {
+                        PostcardGlassLabel(title: "Year Recap", systemImage: "photo.stack")
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(displayedPlaces.isEmpty)
-                .help("Fit all filtered places")
-
-                Button {
-                    model.showStats = true
-                } label: {
-                    Label("Year Stats", systemImage: "chart.bar")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-
-                Button {
-                    model.showRecapPoster = true
-                } label: {
-                    Label("Year Recap", systemImage: "photo.stack")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
         }
         .padding(.horizontal, 14)
@@ -414,23 +385,19 @@ public struct PostcardTripsView: View {
         .background(PostcardTheme.topBarBackground.opacity(0.8))
     }
 
+    private func glassToggle(_ title: String, systemImage: String, isOn: Binding<Bool>, help: String) -> some View {
+        Button { isOn.wrappedValue.toggle() } label: {
+            PostcardGlassLabel(title: title, systemImage: systemImage, active: isOn.wrappedValue)
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
     private var datesPopoverButton: some View {
         Button {
             showDatesPopover.toggle()
         } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "calendar")
-                Text(dateFilterTitle)
-            }
-            .font(.callout.weight(model.filter.isActive ? .semibold : .regular))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .foregroundStyle(model.filter.isActive ? PostcardTheme.activePillInk : PostcardTheme.primaryInk)
-            .background(
-                model.filter.isActive ? PostcardTheme.activePillFill : PostcardTheme.secondarySurface,
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-            )
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(PostcardTheme.hairlineBorder, lineWidth: 1))
+            PostcardGlassLabel(title: dateFilterTitle, systemImage: "calendar", active: model.filter.isActive)
         }
         .buttonStyle(.plain)
         .popover(isPresented: $showDatesPopover, arrowEdge: .bottom) {
@@ -555,7 +522,20 @@ public struct PostcardTripsView: View {
                             zoomRequest = .fitCoordinates(trip.coordinates)
                         }
                     },
-                    onPlay: { play(trip) }
+                    onPlay: { play(trip) },
+                    stopIndex: currentStopIndex(in: trip),
+                    onStep: { delta in
+                        // No stop selected yet: › starts at the first stop.
+                        let next = currentStopIndex(in: trip).map { $0 + delta } ?? 0
+                        guard trip.stops.indices.contains(next),
+                              let place = model.places.first(where: { $0.id == trip.stops[next].placeID }) else { return }
+                        tripStopIndex = next
+                        withAnimation(.ui(reduceMotion, 0.16)) {
+                            model.selectedPlaceID = place.id
+                            drawerTarget = .place(place)
+                        }
+                        zoomRequest = .focusPlace(place)
+                    }
                 )
                 .padding(12)
                 .padding(.bottom, 16)
@@ -1277,6 +1257,9 @@ private struct PostcardTripCard: View {
     let onClose: () -> Void
     let onFit: () -> Void
     let onPlay: () -> Void
+    /// Index of the selected stop in `trip.stops`, or nil when no stop is selected.
+    let stopIndex: Int?
+    let onStep: (Int) -> Void
 
     @State private var isEditing = false
     @State private var draft = ""
@@ -1338,6 +1321,23 @@ private struct PostcardTripCard: View {
                 }
                 .id(trip.id)
                 .font(.callout)
+            }
+
+            if trip.stops.count > 1 {
+                HStack(spacing: 2) {
+                    Button { onStep(-1) } label: { Image(systemName: "chevron.left") }
+                        .disabled((stopIndex ?? 0) <= 0)
+                        .help("Previous stop")
+                    Text(stopIndex.map { "\($0 + 1)/\(trip.stops.count)" } ?? "–/\(trip.stops.count)")
+                        .font(.caption.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(PostcardTheme.secondaryInk)
+                        .frame(minWidth: 36)
+                    Button { onStep(1) } label: { Image(systemName: "chevron.right") }
+                        .disabled((stopIndex ?? -1) >= trip.stops.count - 1)
+                        .help("Next stop")
+                }
+                .buttonStyle(.borderless)
             }
 
             if !trip.stops.isEmpty {
@@ -1565,6 +1565,7 @@ private struct PostcardStopThumbCell: View {
                     Image(nsImage: image)
                         .resizable()
                         .scaledToFill()
+                        .allowsHitTesting(false)
                         .frame(width: 96, height: 72)
                         .clipped()
                 } else {

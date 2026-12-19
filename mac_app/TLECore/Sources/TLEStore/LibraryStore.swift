@@ -60,11 +60,11 @@ public final class LibraryStore: Sendable {
         self.url = url
     }
 
-    /// `~/Library/Application Support/Travel Location Extractor/library.sqlite`; the directory is created.
+    /// `~/Library/Application Support/Postcard/library.sqlite`; the directory is created.
     public static func defaultURL() throws -> URL {
         let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                   appropriateFor: nil, create: true)
-        let dir = support.appendingPathComponent("Travel Location Extractor", isDirectory: true)
+        let dir = support.appendingPathComponent("Postcard", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("library.sqlite")
     }

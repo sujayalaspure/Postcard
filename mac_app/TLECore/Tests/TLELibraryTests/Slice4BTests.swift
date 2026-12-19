@@ -43,7 +43,7 @@ private actor MockSpeechTranscriber: SpeechTranscribing {
     nonisolated let modelID = "mock-whisper-large-v3-turbo"
     private(set) var loadCount = 0
     private(set) var unloadCount = 0
-    private(set) var transcribedURLs: [URL] = []
+    private(set) var transcribedCount = 0
     private let delayNs: UInt64
 
     init(delayNs: UInt64 = 0) {
@@ -52,12 +52,12 @@ private actor MockSpeechTranscriber: SpeechTranscribing {
 
     func load() async throws { loadCount += 1 }
 
-    func transcribe(audioURL: URL) async throws -> String? {
+    func transcribe(samples: [Float]) async throws -> String? {
         if delayNs > 0 {
             try await Task.sleep(nanoseconds: delayNs)
         }
         try Task.checkCancellation()
-        transcribedURLs.append(audioURL)
+        transcribedCount += 1
         return "dekho samundar kitna neela hai"
     }
 

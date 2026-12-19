@@ -5,7 +5,7 @@ import GRDB
 /// is set to the migration number inside the same transaction.
 public enum LibrarySchema {
     /// The schema version produced by the latest migration.
-    public static let currentVersion = 4
+    public static let currentVersion = 5
 
     static func makeMigrator() -> DatabaseMigrator {
         var migrator = DatabaseMigrator()
@@ -200,6 +200,11 @@ public enum LibrarySchema {
             for id in existingIDs {
                 try LibraryStore.rebuildMediaFTS(db, mediaID: id)
             }
+        }
+
+        // width / height of the media, filled in by a background backfill (0 = unreadable).
+        migrator.registerMigration("v5") { db in
+            try db.execute(sql: "ALTER TABLE media ADD COLUMN aspect REAL; PRAGMA user_version = 5;")
         }
         return migrator
     }

@@ -609,9 +609,11 @@ private struct PlacePageMediaCell: View {
     @State private var isOffline = false
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(PostcardTheme.secondarySurface)
+        // Square base sets the size; content sits in an overlay so a fill-scaled landscape
+        // image can't widen the cell past its grid column.
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(PostcardTheme.secondarySurface)
+            .overlay {
             if isOffline {
                 VStack(spacing: 4) {
                     Image(systemName: row.kind == .video ? "film" : "photo")
@@ -627,6 +629,7 @@ private struct PlacePageMediaCell: View {
                 Image(nsImage: image)
                     .resizable()
                     .scaledToFill()
+                    .allowsHitTesting(false)
             } else {
                 Image(systemName: row.kind == .video ? "film" : "photo")
                     .foregroundStyle(PostcardTheme.secondaryInk)

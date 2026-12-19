@@ -25,12 +25,16 @@ public struct ClipDetailView: View {
     @State private var visuallySimilar: [VisuallySimilarItem] = []
 
     @State private var storyDraft = ""
+    /// Direction of the last navigation, so the stage slides the way the user moved.
+    @State private var slideForward = true
     @State private var newKeyword = ""
     @State private var isTranscriptExpanded = false
     @State private var showLocationSheet = false
     @State private var didCopyFeedback = false
 
     @FocusState private var focusedField: InspectorField?
+    /// The view itself must hold focus or ←/→ never reach `onKeyPress`.
+    @FocusState private var rootFocused: Bool
 
     private enum InspectorField: Hashable {
         case story
@@ -96,7 +100,12 @@ public struct ClipDetailView: View {
         .task(id: route.mediaID) {
             await loadDetailAndRelated()
         }
+        .focusable()
+        .focused($rootFocused)
+        .focusEffectDisabled()
+        .onAppear { rootFocused = true }
         .onChange(of: focusedField) { oldValue, newValue in
+            if newValue == nil { rootFocused = true }
             if oldValue == .story && newValue != .story {
                 commitStoryDraftIfNeeded()
             }
@@ -121,6 +130,11 @@ public struct ClipDetailView: View {
         .onKeyPress(.rightArrow) {
             guard focusedField == nil else { return .ignored }
             step(1)
+            return .handled
+        }
+        .onKeyPress(.space) {
+            guard focusedField == nil, detail?.kind == .video else { return .ignored }
+            NotificationCenter.default.post(name: .postcardToggleStagePlayback, object: nil)
             return .handled
         }
         .onKeyPress(.escape) {
@@ -222,13 +236,22 @@ public struct ClipDetailView: View {
 
     private func leftStageColumn(_ detail: PostcardMediaDetail) -> some View {
         VStack(spacing: 12) {
-            ClipPlayerStage(
-                detail: detail,
-                matchedMoments: route.matchedMoments,
-                isOffline: isOffline,
-                onLoadedImage: { loadedStageImage = $0 }
-            )
+            ZStack {
+                ClipPlayerStage(
+                    detail: detail,
+                    matchedMoments: route.matchedMoments,
+                    isOffline: isOffline,
+                    onLoadedImage: { loadedStageImage = $0 }
+                )
+                .id(detail.id)
+                .transition(.asymmetric(
+                    insertion: .move(edge: slideForward ? .trailing : .leading).combined(with: .opacity),
+                    removal: .move(edge: slideForward ? .leading : .trailing).combined(with: .opacity)
+                ))
+            }
             .frame(maxWidth: .infinity, minHeight: 280, maxHeight: .infinity)
+            .clipped()
+            .animation(.easeInOut(duration: 0.28), value: detail.id)
 
             relatedStripsSection(detail)
         }
@@ -820,10 +843,19 @@ public struct ClipDetailView: View {
         isOffline = !available
     }
 
+    private func noteSlide(to id: Int64) {
+        if let from = route.contextIDs.firstIndex(of: route.mediaID), let to = route.contextIDs.firstIndex(of: id) {
+            slideForward = to >= from
+        } else {
+            slideForward = true
+        }
+    }
+
     private func step(_ delta: Int) {
         guard let idx = currentIndex else { return }
         let next = idx + delta
         guard route.contextIDs.indices.contains(next) else { return }
+        slideForward = delta > 0
         commitStoryDraftIfNeeded()
         focusedField = nil
         route = PostcardDetailRoute(
@@ -835,6 +867,7 @@ public struct ClipDetailView: View {
 
     private func openFromList(_ id: Int64) {
         guard id != route.mediaID else { return }
+        noteSlide(to: id)
         commitStoryDraftIfNeeded()
         focusedField = nil
         route = PostcardDetailRoute(
@@ -846,6 +879,7 @@ public struct ClipDetailView: View {
 
     private func openFromStrip(_ id: Int64, stripIDs: [Int64], sourceTitle: String) {
         guard id != route.mediaID else { return }
+        noteSlide(to: id)
         commitStoryDraftIfNeeded()
         focusedField = nil
         if route.contextIDs.contains(id) {
@@ -1065,20 +1099,24 @@ private struct RelatedStripThumbnail: View {
                     .scaledToFill()
                     .frame(width: thumbSize.width, height: thumbSize.height)
                     .clipped()
+                    .contentShape(Rectangle())  // clicks stay inside the frame, not the overflow
             } else {
                 PostcardTheme.secondarySurface
                     .frame(width: thumbSize.width, height: thumbSize.height)
             }
         }
         .overlay(alignment: .bottomLeading) {
-            if item.row.kind == .video, let dur = item.row.durationSec {
-                Text(ClipPlayerStage.clock(dur))
-                    .font(.system(size: 8, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background(Color.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 3))
-                    .padding(3)
+            if item.row.kind == .video && !isOffline {
+                HStack(spacing: 2) {
+                    Image(systemName: "play.fill").font(.system(size: 6))
+                    Text(item.row.durationSec.map(ClipPlayerStage.clock) ?? "Video")
+                        .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(Color.black.opacity(0.68), in: Capsule())
+                .padding(3)
             }
         }
         .overlay(alignment: .topLeading) {
@@ -1092,9 +1130,9 @@ private struct RelatedStripThumbnail: View {
                     .padding(3)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .clipShape(Rectangle())
         .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            Rectangle()
                 .strokeBorder(
                     isActive ? PostcardTheme.activePillFill : PostcardTheme.hairlineBorder,
                     lineWidth: isActive ? 2.5 : 1

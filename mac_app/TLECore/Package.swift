@@ -31,6 +31,8 @@ let package = Package(
         .package(url: "https://github.com/groue/GRDB.swift", exact: "7.11.1"),
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk", exact: "0.12.0"),
         .package(url: "https://github.com/apple/swift-argument-parser", exact: "1.8.1"),
+        .package(url: "https://github.com/ml-explore/mlx-swift-lm", exact: "3.33.0"),
+        .package(url: "https://github.com/argmaxinc/WhisperKit", from: "1.0.0"),
     ],
     targets: [
         .target(name: "TLEModels"),
@@ -41,7 +43,15 @@ let package = Package(
             dependencies: ["TLEModels", .product(name: "GRDB", package: "GRDB.swift")],
             resources: [.copy("SCHEMA.md")]
         ),
-        .target(name: "TLEVision", dependencies: ["TLEModels"]),
+        .target(
+            name: "TLEVision",
+            dependencies: [
+                "TLEModels",
+                .product(name: "MLXVLM", package: "mlx-swift-lm"),
+                .product(name: "MLXLMCommon", package: "mlx-swift-lm"),
+                .product(name: "WhisperKit", package: "WhisperKit"),
+            ]
+        ),
         .target(name: "TLELibrary", dependencies: ["TLEModels", "TLEMetadata", "TLEExtraction", "TLEStore", "TLEVision"]),
         .target(
             name: "TLEMCP",

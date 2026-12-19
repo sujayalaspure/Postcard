@@ -22,6 +22,17 @@ private actor CoverLimiter {
     }
 }
 
+/// Resumes a continuation at most once, from whichever of completion or timeout comes first.
+private final class ResumeOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cont: CheckedContinuation<CGImage?, Never>?
+    init(_ cont: CheckedContinuation<CGImage?, Never>) { self.cont = cont }
+    func resume(_ value: CGImage?) {
+        lock.lock(); let c = cont; cont = nil; lock.unlock()
+        c?.resume(returning: value)
+    }
+}
+
 private final class RequestBox: @unchecked Sendable {
     let request: QLThumbnailGenerator.Request
     init(_ request: QLThumbnailGenerator.Request) { self.request = request }
@@ -69,10 +80,19 @@ public final class CoverImageCache {
                 let box = RequestBox(QLThumbnailGenerator.Request(
                     fileAt: URL(fileURLWithPath: path), size: CGSize(width: bucket, height: bucket),
                     scale: 1, representationTypes: .thumbnail))
-                return try? await withTaskCancellationHandler(
-                    operation: { try await QLThumbnailGenerator.shared.generateBestRepresentation(for: box.request).cgImage },
-                    onCancel: { QLThumbnailGenerator.shared.cancel(box.request) }
-                )
+                // QuickLook can hang forever on some formats (e.g. Insta360 .insp); a stuck request
+                // would hold a limiter slot for good and starve every other cover, so give up after 8 s.
+                // Not a task group: that would still wait for a request that ignores cancel.
+                return await withCheckedContinuation { (cont: CheckedContinuation<CGImage?, Never>) in
+                    let once = ResumeOnce(cont)
+                    QLThumbnailGenerator.shared.generateBestRepresentation(for: box.request) { rep, _ in
+                        once.resume(rep?.cgImage)
+                    }
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 8) {
+                        QLThumbnailGenerator.shared.cancel(box.request)
+                        once.resume(nil)
+                    }
+                }
             }.value
             await limiter.release()
             return cgImage.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
@@ -109,10 +129,14 @@ public struct CoverImage<Placeholder: View>: View {
                 Image(nsImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
+                    .allowsHitTesting(false)
                     .transition(.opacity)
             }
         }
         .clipped()
+        // clipped() only crops drawing: without this a fill-scaled portrait cover kept its full,
+        // invisible height for clicks and blocked the buttons above it (map sidebar header).
+        .contentShape(Rectangle())
         .task(id: path) {
             failed = false
             if let hit = CoverImageCache.shared.cachedImage(for: path, pixels: pixels) {

@@ -349,6 +349,18 @@ public struct MapDrawerView: View {
                 if ann?.coverPath == nil {
                     coverPickerButton(place)
                 }
+                if let trip = model.trips.last(where: { $0.placeIDs.contains(place.id) }),
+                   model.selectedTripID != trip.id {
+                    Button {
+                        model.focusTrip(trip)
+                    } label: {
+                        Label("Trip", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                            .font(.caption.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Show \(trip.name ?? "this trip") on the map")
+                }
                 Button {
                     onOpenPlacePage(place)
                 } label: {

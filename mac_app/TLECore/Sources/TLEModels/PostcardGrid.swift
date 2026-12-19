@@ -75,6 +75,8 @@ public struct MediaGridRow: Codable, Sendable, Hashable, Identifiable {
     public var isHidden: Bool
     public var placeID: Int64?
     public var placeName: String?
+    /// width / height; nil or <= 0 when not known yet.
+    public var aspect: Double?
 
     public init(
         id: Int64,
@@ -89,7 +91,8 @@ public struct MediaGridRow: Codable, Sendable, Hashable, Identifiable {
         isFavorite: Bool = false,
         isHidden: Bool = false,
         placeID: Int64? = nil,
-        placeName: String? = nil
+        placeName: String? = nil,
+        aspect: Double? = nil
     ) {
         self.id = id
         self.path = path
@@ -104,6 +107,7 @@ public struct MediaGridRow: Codable, Sendable, Hashable, Identifiable {
         self.isHidden = isHidden
         self.placeID = placeID
         self.placeName = placeName
+        self.aspect = aspect
     }
 }
 

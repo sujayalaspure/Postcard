@@ -53,13 +53,20 @@ private func makeNormalizedEmbedding(_ values: [Float]) -> [Float] {
         defer { try? FileManager.default.removeItem(at: dbURL.deletingLastPathComponent()) }
 
         let store = try LibraryStore(url: dbURL)
-        try store.addFolder(path: "/trips/goa")
+        // Search hides files that aren't on disk, so the fixtures must exist (except the offline one).
+        let goa = dbURL.deletingLastPathComponent().appendingPathComponent("goa").path
+        try FileManager.default.createDirectory(atPath: goa, withIntermediateDirectories: true)
+        for name in ["menu_photo.jpg", "sunset_ride.mp4", "old_cliff.jpg", "hidden_clip.mp4"] {
+            FileManager.default.createFile(atPath: goa + "/" + name, contents: Data())
+        }
+        try store.addFolder(path: goa)
 
         let files = [
-            MediaFile(path: "/trips/goa/menu_photo.jpg", size: 100, mtime: 1, kind: .photo),
-            MediaFile(path: "/trips/goa/sunset_ride.mp4", size: 200, mtime: 2, kind: .video),
-            MediaFile(path: "/trips/goa/old_cliff.jpg", size: 300, mtime: 3, kind: .photo),
-            MediaFile(path: "/trips/goa/hidden_clip.mp4", size: 400, mtime: 4, kind: .video),
+            MediaFile(path: goa + "/menu_photo.jpg", size: 100, mtime: 1, kind: .photo),
+            MediaFile(path: goa + "/sunset_ride.mp4", size: 200, mtime: 2, kind: .video),
+            MediaFile(path: goa + "/old_cliff.jpg", size: 300, mtime: 3, kind: .photo),
+            MediaFile(path: goa + "/hidden_clip.mp4", size: 400, mtime: 4, kind: .video),
+            MediaFile(path: goa + "/offline_menu.jpg", size: 500, mtime: 5, kind: .photo),
         ]
         try store.upsertMedia([
             MediaRecord(
@@ -96,17 +103,27 @@ private func makeNormalizedEmbedding(_ values: [Float]) -> [Float] {
                     durationSec: 45.0
                 )
             ),
-        ], folderPath: "/trips/goa")
+            MediaRecord(
+                file: files[4],
+                metadata: ExtractedMetadata(
+                    coordinate: Coordinate(latitude: 15.33, longitude: 74.16),
+                    gpsSource: .metadata,
+                    captured: LocalDateTime(year: 2025, month: 5, day: 5, hour: 9, minute: 0)
+                )
+            ),
+        ], folderPath: goa)
 
         let rows = try store.fetchMediaPage(filter: MediaGridFilter(includeHidden: true), sort: .oldestFirst, limit: 20, offset: 0)
         let idByPath = Dictionary(uniqueKeysWithValues: rows.map { ($0.path, $0.id) })
-        let menuID = try #require(idByPath["/trips/goa/menu_photo.jpg"])
-        let videoID = try #require(idByPath["/trips/goa/sunset_ride.mp4"])
-        let oldCliffID = try #require(idByPath["/trips/goa/old_cliff.jpg"])
-        let hiddenID = try #require(idByPath["/trips/goa/hidden_clip.mp4"])
+        let menuID = try #require(idByPath[goa + "/menu_photo.jpg"])
+        let videoID = try #require(idByPath[goa + "/sunset_ride.mp4"])
+        let oldCliffID = try #require(idByPath[goa + "/old_cliff.jpg"])
+        let hiddenID = try #require(idByPath[goa + "/hidden_clip.mp4"])
+        let offlineID = try #require(idByPath[goa + "/offline_menu.jpg"])
 
         try store.setHidden(mediaID: hiddenID, isHidden: true)
         try store.setOCRText(mediaID: menuID, text: "PALOLEM BEACH SHACK MENU")
+        try store.setOCRText(mediaID: offlineID, text: "PALOLEM BEACH SHACK MENU")
         try store.setStoryText(mediaID: videoID, text: "Motorbike ride along sunset cliff")
         try store.saveAutoTags(mediaID: videoID, groupKind: .sound, labels: ["ocean_waves", "wind"])
         try store.setStoryText(mediaID: hiddenID, text: "Hidden sunset cliff")
@@ -140,7 +157,7 @@ private func makeNormalizedEmbedding(_ values: [Float]) -> [Float] {
         let blank = await model.searchHybrid(query: "   ", filter: model.makeMediaGridFilter())
         #expect(blank.rows.isEmpty)
 
-        // FTS5-only mode matches OCR + sound tags.
+        // FTS5-only mode matches OCR + sound tags; offlineID matches too but its file is missing.
         let ocrResult = await model.searchHybrid(
             query: "PALOLEM",
             filter: model.makeMediaGridFilter(kind: .photos)

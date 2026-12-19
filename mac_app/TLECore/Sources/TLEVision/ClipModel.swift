@@ -172,7 +172,7 @@ public final class ClipModel: @unchecked Sendable {
     private static func compiled(_ package: URL) throws -> URL {
         let fm = FileManager.default
         let caches = try fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-            .appendingPathComponent("Travel Location Extractor/Models", isDirectory: true)
+            .appendingPathComponent("Postcard/Models", isDirectory: true)
         try fm.createDirectory(at: caches, withIntermediateDirectories: true)
         let weights = package.appendingPathComponent("Data/com.apple.CoreML/weights/weight.bin")
         let attrs = try? fm.attributesOfItem(atPath: weights.path)

@@ -1,15 +1,17 @@
 import AppKit
 import SwiftUI
 
-/// Postcard's seven-color palette from the sunset mountain-road identity.
+/// Graphite & blue palette. Names are kept from the first palette; roles: night = darkest ink, offWhite = light canvas,
+/// sunsetOrange = amber highlight (inferred / matched), cream = light secondary surface, clay = blue accent,
+/// rose = favourite, plum = muted grey.
 public enum PostcardPalette {
-    public static let nightHex: UInt32 = 0x2B2545
-    public static let offWhiteHex: UInt32 = 0xFFF8EC
-    public static let sunsetOrangeHex: UInt32 = 0xF9B572
-    public static let creamHex: UInt32 = 0xFFF0CC
-    public static let clayHex: UInt32 = 0xC9705A
-    public static let roseHex: UInt32 = 0xA9505A
-    public static let plumHex: UInt32 = 0x5B3A5E
+    public static let nightHex: UInt32 = 0x0F1115
+    public static let offWhiteHex: UInt32 = 0xF7F8FA
+    public static let sunsetOrangeHex: UInt32 = 0xF5B547
+    public static let creamHex: UInt32 = 0xECEEF2
+    public static let clayHex: UInt32 = 0x4C8DFF
+    public static let roseHex: UInt32 = 0xFF5D7A
+    public static let plumHex: UInt32 = 0x5B6372
 
     /// Deep brand accent, dark header highlights, icon backdrop (`#2B2545`).
     public static let night = Color(postcardHex: nightHex)
@@ -37,8 +39,8 @@ public enum PostcardPalette {
 
 /// Semantic macOS light/dark adaptive colors built on top of `PostcardPalette`.
 public enum PostcardTheme {
-    private static let darkCanvasHex: UInt32 = 0x1D1830
-    private static let darkElevatedHex: UInt32 = 0x352D54
+    private static let darkCanvasHex: UInt32 = 0x0F1115
+    private static let darkElevatedHex: UInt32 = 0x1F232C
 
     public static let nsCanvasBackground = NSColor.postcardAdaptive(
         light: PostcardPalette.nsOffWhite,
@@ -46,11 +48,11 @@ public enum PostcardTheme {
     )
     public static let nsTopBarBackground = NSColor.postcardAdaptive(
         light: PostcardPalette.nsOffWhite,
-        dark: PostcardPalette.nsNight
+        dark: NSColor(postcardHex: 0x171A21)
     )
     public static let nsCardSurface = NSColor.postcardAdaptive(
         light: .white,
-        dark: PostcardPalette.nsNight
+        dark: NSColor(postcardHex: 0x171A21)
     )
     public static let nsSecondarySurface = NSColor.postcardAdaptive(
         light: PostcardPalette.nsCream,
@@ -58,15 +60,15 @@ public enum PostcardTheme {
     )
     public static let nsMutedPillFill = NSColor.postcardAdaptive(
         light: PostcardPalette.nsCream,
-        dark: PostcardPalette.nsPlum
+        dark: NSColor(postcardHex: 0x262A33)
     )
     public static let nsPrimaryInk = NSColor.postcardAdaptive(
         light: PostcardPalette.nsNight,
         dark: PostcardPalette.nsOffWhite
     )
     public static let nsSecondaryInk = NSColor.postcardAdaptive(
-        light: PostcardPalette.nsPlum.withAlphaComponent(0.85),
-        dark: PostcardPalette.nsCream.withAlphaComponent(0.78)
+        light: PostcardPalette.nsPlum,
+        dark: NSColor(postcardHex: 0x8A90A0)
     )
     public static let nsHairlineBorder = NSColor.postcardAdaptive(
         light: PostcardPalette.nsNight.withAlphaComponent(0.12),
@@ -79,8 +81,10 @@ public enum PostcardTheme {
     public static let secondarySurface = Color(nsColor: nsSecondarySurface)
     public static let mutedPillFill = Color(nsColor: nsMutedPillFill)
 
-    public static let activePillFill = PostcardPalette.sunsetOrange
-    public static let activePillInk = PostcardPalette.night
+    public static let nsAccent = NSColor.postcardAdaptive(light: NSColor(postcardHex: 0x2F6FEB), dark: PostcardPalette.nsClay)
+    public static let accent = Color(nsColor: nsAccent)
+    public static let activePillFill = accent
+    public static let activePillInk = Color.white
     public static let inferredAccent = PostcardPalette.sunsetOrange
     public static let routeAccent = PostcardPalette.clay
     public static let favoriteAccent = PostcardPalette.rose
