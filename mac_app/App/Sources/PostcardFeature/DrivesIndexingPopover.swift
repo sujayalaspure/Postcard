@@ -502,13 +502,16 @@ public struct DrivesIndexingPopover: View {
                 Spacer(minLength: 4)
                 Text(detail)
                     .font(.caption2.monospacedDigit())
+                    .contentTransition(.numericText())
                     .foregroundStyle(PostcardTheme.secondaryInk)
                     .lineLimit(1)
             }
 
             if let fraction {
-                ProgressView(value: min(max(fraction, 0), 1), total: 1)
+                let clamped = min(max(fraction, 0), 1)
+                ProgressView(value: clamped, total: 1)
                     .tint(isActive ? PostcardTheme.activePillFill : PostcardTheme.routeAccent)
+                    .animation(.easeOut(duration: 0.25), value: clamped)
             } else {
                 ProgressView()
                     .controlSize(.small)

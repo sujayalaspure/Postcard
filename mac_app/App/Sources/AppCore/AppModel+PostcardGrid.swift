@@ -246,7 +246,12 @@ extension AppModel {
         guard let store else { return [] }
         let start = ContinuousClock.now
         let rows = await Task.detached(priority: .userInitiated) {
-            (try? store.fetchMediaPage(filter: filter, sort: sort, limit: limit, offset: offset)) ?? []
+            do {
+                return try store.fetchMediaPage(filter: filter, sort: sort, limit: limit, offset: offset)
+            } catch {
+                PerfLog.event("GRID", "fetchMediaPage failed: \(error.localizedDescription)", warn: true)
+                return []
+            }
         }.value
         PerfLog.recordIfSlow(
             "AppModel.loadMediaPage",
@@ -262,7 +267,12 @@ extension AppModel {
         guard let store else { return 0 }
         let start = ContinuousClock.now
         let count = await Task.detached(priority: .userInitiated) {
-            (try? store.countMedia(filter: filter)) ?? 0
+            do {
+                return try store.countMedia(filter: filter)
+            } catch {
+                PerfLog.event("GRID", "countMedia failed: \(error.localizedDescription)", warn: true)
+                return 0
+            }
         }.value
         PerfLog.recordIfSlow(
             "AppModel.countMedia",
@@ -281,7 +291,12 @@ extension AppModel {
         guard let store else { return [] }
         let start = ContinuousClock.now
         let offsets = await Task.detached(priority: .userInitiated) {
-            (try? store.yearOffsets(filter: filter, sort: sort)) ?? []
+            do {
+                return try store.yearOffsets(filter: filter, sort: sort)
+            } catch {
+                PerfLog.event("GRID", "yearOffsets failed: \(error.localizedDescription)", warn: true)
+                return []
+            }
         }.value
         PerfLog.recordIfSlow(
             "AppModel.loadYearOffsets",
@@ -300,8 +315,24 @@ extension AppModel {
         guard let store else { return .empty }
         let start = ContinuousClock.now
         let metadata = await Task.detached(priority: .userInitiated) {
-            let total = (try? store.countMedia(filter: filter)) ?? 0
-            let offsets = total > 0 ? ((try? store.yearOffsets(filter: filter, sort: sort)) ?? []) : []
+            let total: Int
+            do {
+                total = try store.countMedia(filter: filter)
+            } catch {
+                PerfLog.event("GRID", "countMedia(summary) failed: \(error.localizedDescription)", warn: true)
+                total = 0
+            }
+            let offsets: [YearOffset]
+            if total > 0 {
+                do {
+                    offsets = try store.yearOffsets(filter: filter, sort: sort)
+                } catch {
+                    PerfLog.event("GRID", "yearOffsets(summary) failed: \(error.localizedDescription)", warn: true)
+                    offsets = []
+                }
+            } else {
+                offsets = []
+            }
             return PostcardGridMetadata(totalCount: total, yearOffsets: offsets)
         }.value
         PerfLog.recordIfSlow(
@@ -352,7 +383,12 @@ extension AppModel {
                 frameSearch: resolvedFrameSearch,
                 queryEmbedder: resolvedEmbedder
             )
-            return (try? engine.search(trimmed, filter: filter, limit: limit)) ?? []
+            do {
+                return try engine.search(trimmed, filter: filter, limit: limit)
+            } catch {
+                PerfLog.event("SEARCH", "hybrid search failed: \(error.localizedDescription)", warn: true)
+                return []
+            }
         }.value
 
         guard !hits.isEmpty else {

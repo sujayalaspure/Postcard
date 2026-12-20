@@ -95,6 +95,37 @@ public enum PostcardTheme {
     public static let hairlineBorder = Color(nsColor: nsHairlineBorder)
 }
 
+/// Shared HIG-aligned motion tokens: brief, critically damped springs (zero rubbery bounce)
+/// that degrade cleanly to opacity fades or instant updates when Reduce Motion is enabled.
+public enum PostcardMotion {
+    /// Segmented toggles, pills, and compact control state changes.
+    public static func control(_ reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : .snappy(duration: 0.22, extraBounce: 0)
+    }
+
+    /// Sidebars, drawers, and floating playback/status surfaces.
+    public static func panel(_ reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : .spring(duration: 0.28, bounce: 0)
+    }
+
+    /// Entering and exiting the photo/video detail workspace.
+    public static func detail(_ reduceMotion: Bool) -> Animation? {
+        reduceMotion ? .easeOut(duration: 0.12) : .spring(duration: 0.26, bounce: 0)
+    }
+
+    public static func detailTransition(_ reduceMotion: Bool) -> AnyTransition {
+        reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985, anchor: .center))
+    }
+
+    public static func trailingPanelTransition(_ reduceMotion: Bool) -> AnyTransition {
+        reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity)
+    }
+
+    public static func bottomBarTransition(_ reduceMotion: Bool) -> AnyTransition {
+        reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity)
+    }
+}
+
 extension Color {
     init(postcardHex hex: UInt32, opacity: Double = 1) {
         self.init(

@@ -79,12 +79,13 @@ public struct SoundTagAnalyzer: Sendable {
             guard count > 0 else { continue }
             let start = samples.count
             samples.append(contentsOf: repeatElement(0, count: count))
-            let status = samples.withUnsafeMutableBufferPointer { buf in
-                CMBlockBufferCopyDataBytes(
+            let status = samples.withUnsafeMutableBufferPointer { buf -> OSStatus in
+                guard let base = buf.baseAddress else { return -1 }
+                return CMBlockBufferCopyDataBytes(
                     blockBuffer,
                     atOffset: 0,
                     dataLength: count * MemoryLayout<Float>.size,
-                    destination: buf.baseAddress! + start
+                    destination: base + start
                 )
             }
             if status != kCMBlockBufferNoErr { samples.removeLast(count) }
@@ -123,7 +124,8 @@ public struct SoundTagAnalyzer: Sendable {
             try Task.checkCancellation()
             let count = min(chunkSize, samples.count - offset)
             samples.withUnsafeBufferPointer { src in
-                chunkChannel.update(from: src.baseAddress! + offset, count: count)
+                guard let base = src.baseAddress else { return }
+                chunkChannel.update(from: base + offset, count: count)
             }
             chunkBuffer.frameLength = AVAudioFrameCount(count)
             streamAnalyzer.analyze(chunkBuffer, atAudioFramePosition: AVAudioFramePosition(offset))

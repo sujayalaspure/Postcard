@@ -33,9 +33,6 @@ public final class LibraryStore: Sendable {
     public let url: URL
     let pool: DatabasePool
 
-    private static let jsonEncoder = JSONEncoder()
-    private static let jsonDecoder = JSONDecoder()
-
     /// Opens (creating and migrating if needed) the database at `url`. Missing parent
     /// directories are created.
     public init(url: URL) throws {
@@ -108,7 +105,9 @@ public final class LibraryStore: Sendable {
                   volume_uuid = COALESCE(excluded.volume_uuid, volume_uuid),
                   volume_name = COALESCE(excluded.volume_name, volume_name)
                 """, arguments: [path, bookmark, volumeUUID, volumeName, Timestamps.iso(Date())])
-            let row = try Row.fetchOne(db, sql: "SELECT * FROM folders WHERE path = ?", arguments: [path])!
+            guard let row = try Row.fetchOne(db, sql: "SELECT * FROM folders WHERE path = ?", arguments: [path]) else {
+                throw LibraryStoreError.folderNotFound(path)
+            }
             return FolderRecord(row: row)
         }
     }
@@ -163,11 +162,11 @@ public final class LibraryStore: Sendable {
 
     public func setting<T: Decodable>(_ key: String, as type: T.Type = T.self) throws -> T? {
         guard let json = try settingJSON(key) else { return nil }
-        return try Self.jsonDecoder.decode(T.self, from: Data(json.utf8))
+        return try JSONDecoder().decode(T.self, from: Data(json.utf8))
     }
 
     public func setSetting<T: Encodable>(_ key: String, _ value: T) throws {
-        let data = try Self.jsonEncoder.encode(value)
+        let data = try JSONEncoder().encode(value)
         try setSettingJSON(key, String(decoding: data, as: UTF8.self))
     }
 

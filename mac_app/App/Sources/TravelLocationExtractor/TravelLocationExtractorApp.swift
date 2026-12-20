@@ -79,9 +79,19 @@ struct ContentView: View {
                 }
             }
             .dropDestination(for: URL.self) { urls, _ in
-                let folders = urls.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
-                guard !folders.isEmpty, !model.isScanning else { return false }
-                model.addFolders(folders)
+                guard !urls.isEmpty, !model.isScanning else { return false }
+                let droppedURLs = urls
+                let appModel = model
+                DispatchQueue.global(qos: .utility).async {
+                    let folders = droppedURLs.filter {
+                        (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+                    }
+                    guard !folders.isEmpty else { return }
+                    Task { @MainActor in
+                        guard !appModel.isScanning else { return }
+                        appModel.addFolders(folders)
+                    }
+                }
                 return true
             }
             .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 360)

@@ -123,20 +123,21 @@ public struct CoverImage<Placeholder: View>: View {
     }
 
     public var body: some View {
-        ZStack {
-            placeholder(image == nil && failed)
-            if let image {
-                Image(nsImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
+        placeholder(image == nil && failed)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay {
+                if let image {
+                    Image(nsImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
             }
-        }
-        .clipped()
-        // clipped() only crops drawing: without this a fill-scaled portrait cover kept its full,
-        // invisible height for clicks and blocked the buttons above it (map sidebar header).
-        .contentShape(Rectangle())
+            .clipped()
+            // Overlay keeps the fill-scaled image from inflating layout or hit-test bounds
+            // beyond the parent frame, so portrait covers never block buttons above them.
+            .contentShape(Rectangle())
         .task(id: path) {
             failed = false
             if let hit = CoverImageCache.shared.cachedImage(for: path, pixels: pixels) {

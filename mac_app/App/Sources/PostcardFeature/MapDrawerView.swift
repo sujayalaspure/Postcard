@@ -43,6 +43,8 @@ public enum MapDrawerTarget: Equatable, Sendable {
 /// `PlaceHeader` editing (manual rename, `NoteField` with `SpeechDictation`, and manual/auto cover picker).
 public struct MapDrawerView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var placePillNamespace
 
     public let target: MapDrawerTarget
     public let mediaKind: MediaKindFilter
@@ -148,9 +150,6 @@ public struct MapDrawerView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            summaryBanner
-            Divider().overlay(PostcardTheme.hairlineBorder)
-
             if places.count > 1 {
                 clusterPlaceStrip
                 Divider().overlay(PostcardTheme.hairlineBorder)
@@ -201,6 +200,7 @@ public struct MapDrawerView: View {
                     .font(.headline)
                     .foregroundStyle(PostcardTheme.primaryInk)
                     .monospacedDigit()
+                    .contentTransition(.numericText())
 
                 Spacer(minLength: 0)
 
@@ -224,6 +224,7 @@ public struct MapDrawerView: View {
                     Label("\(totalStats.exactCount.formatted()) exact GPS", systemImage: "location.fill")
                         .font(.caption.weight(.medium))
                         .monospacedDigit()
+                        .contentTransition(.numericText())
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(PostcardTheme.mutedPillFill, in: Capsule())
@@ -239,6 +240,7 @@ public struct MapDrawerView: View {
                         Text("\(totalStats.inferredCount.formatted()) inferred")
                             .font(.caption.weight(.medium))
                             .monospacedDigit()
+                            .contentTransition(.numericText())
                             .foregroundStyle(PostcardTheme.primaryInk)
                     }
                     .padding(.horizontal, 7)
@@ -276,7 +278,9 @@ public struct MapDrawerView: View {
                     let title = (place.name?.isEmpty == false ? place.name! : "Unnamed")
                     Button {
                         isEditingName = false
-                        activePlaceID = place.id
+                        withAnimation(PostcardMotion.control(reduceMotion)) {
+                            activePlaceID = place.id
+                        }
                     } label: {
                         HStack(spacing: 4) {
                             Text(title)
@@ -289,10 +293,16 @@ public struct MapDrawerView: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .foregroundStyle(isActive ? PostcardTheme.activePillInk : PostcardTheme.primaryInk)
-                        .background(
-                            isActive ? PostcardTheme.activePillFill : PostcardTheme.secondarySurface,
-                            in: Capsule()
-                        )
+                        .background {
+                            if isActive {
+                                Capsule()
+                                    .fill(PostcardTheme.activePillFill)
+                                    .matchedGeometryEffect(id: "drawer-place-pill", in: placePillNamespace)
+                            } else {
+                                Capsule()
+                                    .fill(PostcardTheme.secondarySurface)
+                            }
+                        }
                         .overlay(Capsule().strokeBorder(PostcardTheme.hairlineBorder, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
@@ -311,11 +321,17 @@ public struct MapDrawerView: View {
         let ann = model.annotation(for: place.id)
         VStack(alignment: .leading, spacing: 8) {
             if let cover = ann?.coverPath {
-                CoverImage(path: cover, pixels: 768)
-                    .frame(height: 132)
-                    .frame(maxWidth: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(alignment: .topLeading) {
+                ZStack {
+                    CoverImage(path: cover, pixels: 768)
+                        .frame(height: 132)
+                        .frame(maxWidth: .infinity)
+                        .allowsHitTesting(false)
+                }
+                .frame(height: 132)
+                .frame(maxWidth: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(alignment: .topLeading) {
                         HStack(spacing: 4) {
                             Text(ann?.coverSource == .auto ? "Auto cover" : "Cover")
                                 .font(.caption2.weight(.semibold))
@@ -328,16 +344,14 @@ public struct MapDrawerView: View {
                     .overlay(alignment: .topTrailing) {
                         HStack(spacing: 4) {
                             coverPickerButton(place)
-                            Button {
-                                model.setPlaceCover(place, path: nil)
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.caption.weight(.bold))
+                            Button(action: onClose) {
+                                Image(systemName: "sidebar.right")
+                                    .font(.caption.weight(.semibold))
                                     .padding(6)
                                     .background(.ultraThinMaterial, in: Circle())
                             }
                             .buttonStyle(.plain)
-                            .help("Remove cover photo")
+                            .help("Close sidebar")
                         }
                         .padding(6)
                     }
@@ -348,6 +362,13 @@ public struct MapDrawerView: View {
                 Spacer(minLength: 0)
                 if ann?.coverPath == nil {
                     coverPickerButton(place)
+                    Button(action: onClose) {
+                        Image(systemName: "sidebar.right")
+                            .font(.callout)
+                            .foregroundStyle(PostcardTheme.secondaryInk)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Close sidebar")
                 }
                 if let trip = model.trips.last(where: { $0.placeIDs.contains(place.id) }),
                    model.selectedTripID != trip.id {
@@ -587,11 +608,15 @@ public struct MapDrawerView: View {
                 yearOffsets: gridMetadata.yearOffsets,
                 reloadToken: reloadToken,
                 jumpRequest: nil,
+                scrollToSelection: true,
                 selectedMediaID: $selectedMediaID,
                 activeYear: $activeYear,
                 onOpenDetail: { mediaID, contextIDs in
                     let sourceTitle = (place.name?.isEmpty == false) ? place.name! : "Map"
                     onOpenDetail(mediaID, contextIDs, sourceTitle)
+                },
+                onSetCover: { row in
+                    model.setPlaceCover(place, path: row.path)
                 }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -78,7 +78,7 @@ final class PostcardJustifiedLayout: NSCollectionViewLayout {
                 for k in i..<j {
                     let w = (j >= n && natural < avail || k < j - 1)
                         ? (clamp(aspect(s, k)) * h).rounded(.down)
-                        : width - insets.right - x
+                        : max(0, width - insets.right - x)
                     sectionFrames[k] = CGRect(x: x, y: y, width: w, height: h)
                     sectionRowOf[k] = Int32(rows.count)
                     x += w + spacing
@@ -128,8 +128,15 @@ final class PostcardJustifiedLayout: NSCollectionViewLayout {
             r += 1
         }
         if headerHeight > 0 {
-            for (s, span) in sectionSpans.enumerated() where span.top <= rect.maxY && span.bottom >= rect.minY {
+            var slo = 0, shi = sectionSpans.count
+            while slo < shi {
+                let mid = (slo + shi) / 2
+                if sectionSpans[mid].bottom < rect.minY { slo = mid + 1 } else { shi = mid }
+            }
+            var s = slo
+            while s < sectionSpans.count, sectionSpans[s].top <= rect.maxY {
                 out.append(headerAttributes(s, visibleMinY: rect.minY))
+                s += 1
             }
         }
         return out

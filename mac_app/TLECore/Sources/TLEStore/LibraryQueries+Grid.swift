@@ -400,3 +400,71 @@ extension LibraryStore {
             """, arguments: [mediaID, mediaID, storyText, transcriptText, ocrText, tagsText, placeName, folderPath])
     }
 }
+
+/// Lightweight viewport marker row queried via GRDB's shared pool during map pan/zoom.
+public struct ViewportMediaPoint: Sendable, Hashable, Identifiable {
+    public var id: Int64
+    public var path: String
+    public var kind: MediaKind
+    public var size: Int64
+    public var capturedLocal: String?
+    public var latitude: Double
+    public var longitude: Double
+    public var isInferred: Bool
+    public var placeID: Int64?
+    public var placeName: String?
+}
+
+extension LibraryStore {
+    /// Fetches up to `limit` media markers inside the given geographic bounds using the shared GRDB pool.
+    public func fetchMediaMarkersInBounds(
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double,
+        filter: MediaGridFilter,
+        limit: Int = 120
+    ) throws -> [ViewportMediaPoint] {
+        let clampedLimit = max(1, min(limit, 300))
+        return try pool.read { db in
+            var (clauses, args) = MediaGridQuery.whereComponents(for: filter, includeQuery: false)
+            clauses.append("""
+                ((m.location_overridden = 1 AND m.manual_lat BETWEEN ? AND ? AND m.manual_lon BETWEEN ? AND ?)
+                 OR (m.location_overridden = 0 AND m.lat BETWEEN ? AND ? AND m.lon BETWEEN ? AND ?))
+                """)
+            args.append(contentsOf: [minLat, maxLat, minLon, maxLon, minLat, maxLat, minLon, maxLon])
+            args.append(clampedLimit)
+
+            let sql = """
+                SELECT m.id, m.path, m.kind, m.size, m.captured_local,
+                       CASE WHEN m.location_overridden = 1 THEN m.manual_lat ELSE m.lat END AS eff_lat,
+                       CASE WHEN m.location_overridden = 1 THEN m.manual_lon ELSE m.lon END AS eff_lon,
+                       m.gps_source, m.location_overridden, m.place_id, p.name AS place_name
+                FROM media m
+                LEFT JOIN places p ON p.id = m.place_id
+                WHERE \(clauses.joined(separator: " AND "))
+                ORDER BY m.is_favorite DESC, m.captured_local DESC, m.id DESC
+                LIMIT ?
+                """
+            let rows = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args))
+            return rows.compactMap { row in
+                guard let lat: Double = row["eff_lat"],
+                      let lon: Double = row["eff_lon"] else { return nil }
+                let gpsSource: String? = row["gps_source"]
+                let overridden = (row["location_overridden"] as Int64? ?? 0) != 0
+                return ViewportMediaPoint(
+                    id: row["id"],
+                    path: row["path"] ?? "",
+                    kind: MediaKind(rawValue: row["kind"] ?? "photo") ?? .photo,
+                    size: row["size"] ?? 0,
+                    capturedLocal: row["captured_local"],
+                    latitude: lat,
+                    longitude: lon,
+                    isInferred: !overridden && gpsSource == GPSSource.inferred.rawValue,
+                    placeID: row["place_id"],
+                    placeName: row["place_name"]
+                )
+            }
+        }
+    }
+}

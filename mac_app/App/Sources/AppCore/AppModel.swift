@@ -891,6 +891,10 @@ public final class AppModel {
     // MARK: Persistence
 
     func persist<T: Encodable>(_ value: T, key: String) {
-        try? store?.setSetting(key, value)
+        do {
+            try store?.setSetting(key, value)
+        } catch {
+            PerfLog.event("SETTINGS", "persist(\(key)) failed: \(error.localizedDescription)", warn: true)
+        }
     }
 }

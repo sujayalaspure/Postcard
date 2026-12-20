@@ -34,10 +34,12 @@ public struct PostcardCollectionView: NSViewRepresentable {
     public let jumpRequest: PostcardYearJumpRequest?
     public let preloadedRows: [MediaGridRow]?
     public let matchedMomentsByID: [Int64: [Double]]
+    public let scrollToSelection: Bool
     @Binding public var selectedMediaID: Int64?
     @Binding public var activeYear: Int?
     public let onOpenDetail: (_ mediaID: Int64, _ contextIDs: [Int64]) -> Void
     public let onOpenDetailWithMoments: ((_ mediaID: Int64, _ contextIDs: [Int64], _ matchedMoments: [Double]) -> Void)?
+    public let onSetCover: ((MediaGridRow) -> Void)?
 
     public init(
         model: AppModel,
@@ -51,10 +53,12 @@ public struct PostcardCollectionView: NSViewRepresentable {
         jumpRequest: PostcardYearJumpRequest?,
         preloadedRows: [MediaGridRow]? = nil,
         matchedMomentsByID: [Int64: [Double]] = [:],
+        scrollToSelection: Bool = false,
         selectedMediaID: Binding<Int64?>,
         activeYear: Binding<Int?>,
         onOpenDetail: @escaping (_ mediaID: Int64, _ contextIDs: [Int64]) -> Void,
-        onOpenDetailWithMoments: ((_ mediaID: Int64, _ contextIDs: [Int64], _ matchedMoments: [Double]) -> Void)? = nil
+        onOpenDetailWithMoments: ((_ mediaID: Int64, _ contextIDs: [Int64], _ matchedMoments: [Double]) -> Void)? = nil,
+        onSetCover: ((MediaGridRow) -> Void)? = nil
     ) {
         self.model = model
         self.filter = filter
@@ -67,10 +71,12 @@ public struct PostcardCollectionView: NSViewRepresentable {
         self.jumpRequest = jumpRequest
         self.preloadedRows = preloadedRows
         self.matchedMomentsByID = matchedMomentsByID
+        self.scrollToSelection = scrollToSelection
         self._selectedMediaID = selectedMediaID
         self._activeYear = activeYear
         self.onOpenDetail = onOpenDetail
         self.onOpenDetailWithMoments = onOpenDetailWithMoments
+        self.onSetCover = onSetCover
     }
 
     public func makeCoordinator() -> Coordinator {
@@ -184,11 +190,14 @@ extension PostcardCollectionView {
 
         private let pageSize = 200
         private let maxCachedPages = 24
+        private static let maxAvailabilityCacheEntries = 4_096
+        private static let ioQueue = DispatchQueue(label: "com.sujayalaspure.postcard.io", qos: .utility)
 
         private var generation = 0
         private var lastAppliedQueryKey: QueryKey?
         private var lastAppliedReloadToken = -1
         private var lastHandledJumpID: UUID?
+        private var lastScrolledMediaID: Int64?
         private var lastSide: CGFloat = 0
 
         // Flat sparse paging state
@@ -196,13 +205,13 @@ extension PostcardCollectionView {
         private var pages: [Int: [MediaGridRow]] = [:]
         private var pageAccessOrder: [Int] = []
         private var inFlightPages: Set<Int> = []
-        private var pageTasks: [Int: Task<Void, Never>] = [:]
+        private nonisolated(unsafe) var pageTasks: [Int: Task<Void, Never>] = [:]
 
         // Grouped-by-day state (loaded incrementally from offset 0)
         private var groupedRows: [MediaGridRow] = []
         private var daySections: [PostcardDaySection] = []
         private var isLoadingGroupedTail = false
-        private var groupedTailTask: Task<Void, Never>?
+        private nonisolated(unsafe) var groupedTailTask: Task<Void, Never>?
 
         // Offline availability cache & observers
         private var availabilityCache: [String: Bool] = [:]
@@ -212,9 +221,9 @@ extension PostcardCollectionView {
         private nonisolated(unsafe) var aspectObserver: NSObjectProtocol?
         /// width / height of every item in grid order (0 = unknown); drives the justified rows.
         private var globalAspects: [Float] = []
-        private var aspectsTask: Task<Void, Never>?
-        private var prefetchTasks: [Int64: Task<Void, Never>] = [:]
-        private var jumpTask: Task<Void, Never>?
+        private nonisolated(unsafe) var aspectsTask: Task<Void, Never>?
+        private nonisolated(unsafe) var prefetchTasks: [Int64: Task<Void, Never>] = [:]
+        private nonisolated(unsafe) var jumpTask: Task<Void, Never>?
 
         private struct QueryKey: Equatable {
             let filter: MediaGridFilter
@@ -244,6 +253,11 @@ extension PostcardCollectionView {
         }
 
         deinit {
+            for task in pageTasks.values { task.cancel() }
+            groupedTailTask?.cancel()
+            aspectsTask?.cancel()
+            for task in prefetchTasks.values { task.cancel() }
+            jumpTask?.cancel()
             for observer in mountObservers {
                 NSWorkspace.shared.notificationCenter.removeObserver(observer)
                 NotificationCenter.default.removeObserver(observer)
@@ -395,6 +409,11 @@ extension PostcardCollectionView {
             } else if newParent.selectedMediaID != previousParent.selectedMediaID {
                 syncCollectionViewSelectionToParent()
                 quickLookBridge.syncSelection(to: newParent.selectedMediaID)
+                if newParent.scrollToSelection, let mediaID = newParent.selectedMediaID {
+                    DispatchQueue.main.async { [weak self] in
+                        self?.scrollToMediaIDIfLoaded(mediaID)
+                    }
+                }
             }
 
             // 3. Handle YearJumpRail click / drag requests.
@@ -730,6 +749,12 @@ extension PostcardCollectionView {
 
                 self.reloadGrid()
                 self.syncCollectionViewSelectionToParent()
+                if self.parent.scrollToSelection,
+                   let targetID = self.parent.selectedMediaID,
+                   self.lastScrolledMediaID != targetID,
+                   self.indexPath(forMediaID: targetID) != nil {
+                    self.scrollToMediaIDIfLoaded(targetID)
+                }
                 self.checkAvailability(for: rows)
                 self.refreshQuickLookItems()
             }
@@ -854,14 +879,17 @@ extension PostcardCollectionView {
             for path in pending { checkingAvailabilityPaths.insert(path) }
             let expectedGen = generation
 
-            Task.detached(priority: .utility) { [weak self] in
+            Self.ioQueue.async { [weak self] in
                 var results: [(String, Bool)] = []
                 results.reserveCapacity(pending.count)
                 for path in pending {
                     results.append((path, FileManager.default.fileExists(atPath: path)))
                 }
-                await MainActor.run { [weak self] in
+                DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
+                    if self.availabilityCache.count + results.count > Self.maxAvailabilityCacheEntries {
+                        self.availabilityCache.removeAll(keepingCapacity: true)
+                    }
                     for (path, online) in results {
                         self.checkingAvailabilityPaths.remove(path)
                         self.availabilityCache[path] = online
@@ -891,14 +919,17 @@ extension PostcardCollectionView {
             guard !uniquePaths.isEmpty else { return }
             let expectedGen = generation
 
-            Task.detached(priority: .utility) { [weak self] in
+            Self.ioQueue.async { [weak self] in
                 var results: [(String, Bool)] = []
                 results.reserveCapacity(uniquePaths.count)
                 for path in uniquePaths {
                     results.append((path, FileManager.default.fileExists(atPath: path)))
                 }
-                await MainActor.run { [weak self] in
+                DispatchQueue.main.async { [weak self] in
                     guard let self, self.generation == expectedGen else { return }
+                    if self.availabilityCache.count + results.count > Self.maxAvailabilityCacheEntries {
+                        self.availabilityCache.removeAll(keepingCapacity: true)
+                    }
                     for (path, online) in results {
                         self.availabilityCache[path] = online
                     }
@@ -1261,7 +1292,29 @@ extension PostcardCollectionView {
             copyItem.representedObject = itemRow.path
             menu.addItem(copyItem)
 
+            if parent.onSetCover != nil, itemRow.kind == .photo {
+                menu.addItem(.separator())
+                let coverItem = NSMenuItem(title: "Set as Cover Photo", action: #selector(contextSetCover(_:)), keyEquivalent: "")
+                coverItem.target = self
+                coverItem.representedObject = indexPath
+                coverItem.isEnabled = !offline
+                menu.addItem(coverItem)
+            }
+
             return menu
+        }
+
+        private func scrollToMediaIDIfLoaded(_ mediaID: Int64) {
+            guard let collectionView, let ip = indexPath(forMediaID: mediaID) else { return }
+            lastScrolledMediaID = mediaID
+            collectionView.selectionIndexPaths = [ip]
+            collectionView.scrollToItems(at: [ip], scrollPosition: [.nearestHorizontalEdge, .centeredVertically])
+        }
+
+        @objc private func contextSetCover(_ sender: NSMenuItem) {
+            guard let ip = sender.representedObject as? IndexPath,
+                  let r = row(at: ip) else { return }
+            parent.onSetCover?(r)
         }
 
         @objc private func contextOpenDetail(_ sender: NSMenuItem) {

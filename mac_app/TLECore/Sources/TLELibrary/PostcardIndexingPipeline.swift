@@ -52,7 +52,12 @@ public final class PostcardIndexingPipeline: Sendable {
     /// Clips processed at once in the audio stage.
     public let audioConcurrency: Int
 
-    private enum AudioOutcome: Sendable { case indexed, failed, offline }
+    private enum AudioOutcome: Sendable {
+        case indexed(AudioAnalysisWrite)
+        case failed
+        case offline
+    }
+    private static let writeBatchSize = 16
 
     public init(
         store: LibraryStore,
@@ -114,48 +119,67 @@ public final class PostcardIndexingPipeline: Sendable {
                     let store = store
                     // Several clips at once so one reads from disk while another is analyzed.
                     let width = max(1, audioConcurrency)
-                    try await withThrowingTaskGroup(of: (AudioOutcome, String).self) { group in
-                        var next = 0
-                        var done = 0
-                        func enqueue() {
-                            guard next < candidates.count else { return }
-                            let c = candidates[next]
-                            next += 1
-                            group.addTask {
-                                try Task.checkCancellation()
-                                guard FileManager.default.fileExists(atPath: c.file.path) else {
-                                    return (.offline, c.file.path)
-                                }
-                                do {
-                                    // Decode once; sound tags and speech share the samples.
-                                    var soundTags: [String] = []
-                                    var transcript: String?
-                                    if let samples = try await soundAnalyzer.decodeSamples(url: c.file.url), !samples.isEmpty {
-                                        soundTags = try await soundAnalyzer.analyze(samples: samples).map(\.label)
-                                        if let speechTranscriber {
-                                            transcript = try await speechTranscriber.transcribe(samples: samples)
-                                        }
+                    var pendingAudioWrites: [AudioAnalysisWrite] = []
+                    pendingAudioWrites.reserveCapacity(Self.writeBatchSize)
+                    do {
+                        try await withThrowingTaskGroup(of: (AudioOutcome, String).self) { group in
+                            var next = 0
+                            var done = 0
+                            func enqueue() {
+                                guard next < candidates.count else { return }
+                                let c = candidates[next]
+                                next += 1
+                                group.addTask {
+                                    try Task.checkCancellation()
+                                    guard FileManager.default.fileExists(atPath: c.file.path) else {
+                                        return (.offline, c.file.path)
                                     }
-                                    try store.saveAudioAnalysis(mediaID: c.mediaID, soundTags: soundTags, transcript: transcript)
-                                    return (.indexed, c.file.path)
-                                } catch is CancellationError {
-                                    throw CancellationError()
-                                } catch {
-                                    return (.failed, c.file.path)
+                                    do {
+                                        // Decode once; sound tags and speech share the samples.
+                                        var soundTags: [String] = []
+                                        var transcript: String?
+                                        if let samples = try await soundAnalyzer.decodeSamples(url: c.file.url), !samples.isEmpty {
+                                            soundTags = try await soundAnalyzer.analyze(samples: samples).map(\.label)
+                                            if let speechTranscriber {
+                                                transcript = try await speechTranscriber.transcribe(samples: samples)
+                                            }
+                                        }
+                                        return (.indexed(AudioAnalysisWrite(mediaID: c.mediaID, soundTags: soundTags, transcript: transcript)), c.file.path)
+                                    } catch is CancellationError {
+                                        throw CancellationError()
+                                    } catch {
+                                        return (.failed, c.file.path)
+                                    }
                                 }
                             }
-                        }
-                        for _ in 0..<width { enqueue() }
-                        while let (outcome, path) = try await group.next() {
-                            switch outcome {
-                            case .indexed: summary.audioIndexed += 1
-                            case .failed: summary.audioFailed += 1
-                            case .offline: summary.offline += 1
+                            for _ in 0..<width { enqueue() }
+                            while let (outcome, path) = try await group.next() {
+                                switch outcome {
+                                case .indexed(let write):
+                                    pendingAudioWrites.append(write)
+                                    summary.audioIndexed += 1
+                                    if pendingAudioWrites.count >= Self.writeBatchSize {
+                                        try store.saveAudioAnalysisBatch(pendingAudioWrites)
+                                        pendingAudioWrites.removeAll(keepingCapacity: true)
+                                    }
+                                case .failed: summary.audioFailed += 1
+                                case .offline: summary.offline += 1
+                                }
+                                done += 1
+                                progress(PostcardIndexProgress(stage: .audio, done: done, total: total, currentPath: path))
+                                enqueue()
                             }
-                            done += 1
-                            progress(PostcardIndexProgress(stage: .audio, done: done, total: total, currentPath: path))
-                            enqueue()
                         }
+                        if !pendingAudioWrites.isEmpty {
+                            try store.saveAudioAnalysisBatch(pendingAudioWrites)
+                            pendingAudioWrites.removeAll()
+                        }
+                    } catch {
+                        if !pendingAudioWrites.isEmpty {
+                            try? store.saveAudioAnalysisBatch(pendingAudioWrites)
+                            pendingAudioWrites.removeAll()
+                        }
+                        throw error
                     }
                     if let speechTranscriber {
                         await speechTranscriber.unload()
@@ -178,38 +202,56 @@ public final class PostcardIndexingPipeline: Sendable {
                 try await vlmGenerator.load()
                 do {
                     let total = candidates.count
-                    for (idx, c) in candidates.enumerated() {
-                        try Task.checkCancellation()
-                        guard FileManager.default.fileExists(atPath: c.file.path) else {
-                            summary.offline += 1
+                    var pendingVLMWrites: [VLMStoryWrite] = []
+                    pendingVLMWrites.reserveCapacity(Self.writeBatchSize)
+                    do {
+                        for (idx, c) in candidates.enumerated() {
+                            try Task.checkCancellation()
+                            guard FileManager.default.fileExists(atPath: c.file.path) else {
+                                summary.offline += 1
+                                progress(PostcardIndexProgress(stage: .vlm, done: idx + 1, total: total, currentPath: c.file.path))
+                                continue
+                            }
+                            do {
+                                let collage = try await collageBuilder.buildCollage(
+                                    for: c.file,
+                                    preferredTimestamps: c.frameTimestamps
+                                )
+                                let fileName = (c.file.path as NSString).lastPathComponent
+                                let result = try await vlmGenerator.describe(
+                                    collage: collage,
+                                    kind: c.file.kind,
+                                    fileName: fileName
+                                )
+                                pendingVLMWrites.append(VLMStoryWrite(
+                                    mediaID: c.mediaID,
+                                    vlmModel: vlmGenerator.modelID,
+                                    story: result.story,
+                                    actions: result.actions,
+                                    objects: result.objects
+                                ))
+                                summary.vlmIndexed += 1
+                                if pendingVLMWrites.count >= Self.writeBatchSize {
+                                    try store.saveVLMStoryBatch(pendingVLMWrites)
+                                    pendingVLMWrites.removeAll(keepingCapacity: true)
+                                }
+                            } catch is CancellationError {
+                                throw CancellationError()
+                            } catch {
+                                summary.vlmFailed += 1
+                            }
                             progress(PostcardIndexProgress(stage: .vlm, done: idx + 1, total: total, currentPath: c.file.path))
-                            continue
                         }
-                        do {
-                            let collage = try await collageBuilder.buildCollage(
-                                for: c.file,
-                                preferredTimestamps: c.frameTimestamps
-                            )
-                            let fileName = (c.file.path as NSString).lastPathComponent
-                            let result = try await vlmGenerator.describe(
-                                collage: collage,
-                                kind: c.file.kind,
-                                fileName: fileName
-                            )
-                            try store.saveVLMStory(
-                                mediaID: c.mediaID,
-                                vlmModel: vlmGenerator.modelID,
-                                story: result.story,
-                                actions: result.actions,
-                                objects: result.objects
-                            )
-                            summary.vlmIndexed += 1
-                        } catch is CancellationError {
-                            throw CancellationError()
-                        } catch {
-                            summary.vlmFailed += 1
+                        if !pendingVLMWrites.isEmpty {
+                            try store.saveVLMStoryBatch(pendingVLMWrites)
+                            pendingVLMWrites.removeAll()
                         }
-                        progress(PostcardIndexProgress(stage: .vlm, done: idx + 1, total: total, currentPath: c.file.path))
+                    } catch {
+                        if !pendingVLMWrites.isEmpty {
+                            try? store.saveVLMStoryBatch(pendingVLMWrites)
+                            pendingVLMWrites.removeAll()
+                        }
+                        throw error
                     }
                     await vlmGenerator.unload()
                 } catch {

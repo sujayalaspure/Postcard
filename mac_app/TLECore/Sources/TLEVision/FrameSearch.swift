@@ -42,8 +42,7 @@ public struct FrameSearch: Sendable {
     /// Similarity (dot product of unit vectors) of the query with every frame.
     public func scores(for query: [Float]) -> [Float] {
         let n = embeddings.count, d = embeddings.dimension
-        precondition(query.count == d, "query dimension \(query.count) != \(d)")
-        guard n > 0 else { return [] }
+        guard n > 0, d > 0, query.count == d else { return [] }
         let chunkSize = 1024
         var scores = [Float](repeating: 0, count: n)
         let chunkCount = (n + chunkSize - 1) / chunkSize
@@ -51,9 +50,12 @@ public struct FrameSearch: Sendable {
             var rows = [Float](repeating: 0, count: n * d)
             EmbeddingCodec.decode(embeddings.packed, into: &rows, offset: 0, count: n * d)
             rows.withUnsafeBufferPointer { m in
-                scores.withUnsafeMutableBufferPointer { out in
-                    vDSP_mmul(m.baseAddress!, 1, query, 1, out.baseAddress!, 1,
-                              vDSP_Length(n), 1, vDSP_Length(d))
+                query.withUnsafeBufferPointer { q in
+                    scores.withUnsafeMutableBufferPointer { out in
+                        guard let mPtr = m.baseAddress, let qPtr = q.baseAddress, let outPtr = out.baseAddress else { return }
+                        vDSP_mmul(mPtr, 1, qPtr, 1, outPtr, 1,
+                                  vDSP_Length(n), 1, vDSP_Length(d))
+                    }
                 }
             }
             return scores
@@ -63,17 +65,33 @@ public struct FrameSearch: Sendable {
             let ptr: UnsafeMutablePointer<Float>
             init(_ ptr: UnsafeMutablePointer<Float>) { self.ptr = ptr }
         }
+        final class SendableIn: @unchecked Sendable {
+            let ptr: UnsafePointer<Float>
+            init(_ ptr: UnsafePointer<Float>) { self.ptr = ptr }
+        }
         let packed = embeddings.packed
-        scores.withUnsafeMutableBufferPointer { out in
-            let outBox = SendableOut(out.baseAddress!)
-            DispatchQueue.concurrentPerform(iterations: chunkCount) { chunkIdx in
-                let start = chunkIdx * chunkSize
-                let count = min(chunkSize, n - start)
-                var rows = [Float](repeating: 0, count: count * d)
-                EmbeddingCodec.decode(packed, into: &rows, offset: start * d, count: count * d)
-                rows.withUnsafeBufferPointer { m in
-                    vDSP_mmul(m.baseAddress!, 1, query, 1, outBox.ptr + start, 1,
-                              vDSP_Length(count), 1, vDSP_Length(d))
+        let workerCount = max(1, min(chunkCount, ProcessInfo.processInfo.activeProcessorCount))
+        let chunksPerWorker = (chunkCount + workerCount - 1) / workerCount
+        query.withUnsafeBufferPointer { q in
+            scores.withUnsafeMutableBufferPointer { out in
+                guard let qPtr = q.baseAddress, let outPtr = out.baseAddress else { return }
+                let qBox = SendableIn(qPtr)
+                let outBox = SendableOut(outPtr)
+                DispatchQueue.concurrentPerform(iterations: workerCount) { workerIdx in
+                    let firstChunk = workerIdx * chunksPerWorker
+                    let endChunk = min(chunkCount, firstChunk + chunksPerWorker)
+                    guard firstChunk < endChunk else { return }
+                    var rows = [Float](repeating: 0, count: chunkSize * d)
+                    for chunkIdx in firstChunk..<endChunk {
+                        let start = chunkIdx * chunkSize
+                        let count = min(chunkSize, n - start)
+                        EmbeddingCodec.decode(packed, into: &rows, offset: start * d, count: count * d)
+                        rows.withUnsafeBufferPointer { m in
+                            guard let mPtr = m.baseAddress else { return }
+                            vDSP_mmul(mPtr, 1, qBox.ptr, 1, outBox.ptr + start, 1,
+                                      vDSP_Length(count), 1, vDSP_Length(d))
+                        }
+                    }
                 }
             }
         }
@@ -84,8 +102,7 @@ public struct FrameSearch: Sendable {
     public func search(_ query: [Float], limit: Int = 20, minScore: Float = 0,
                        filter: FrameSearchFilter = FrameSearchFilter(), momentMargin: Float = 0.02) -> [FrameHit] {
         let n = embeddings.count, d = embeddings.dimension
-        precondition(query.count == d, "query dimension \(query.count) != \(d)")
-        guard n > 0 else { return [] }
+        guard n > 0, d > 0, query.count == d else { return [] }
 
         // When filters narrow the candidate set, decode and multiply only matching frames.
         if filter.requirePerson || filter.mediaIDs != nil {
@@ -98,21 +115,54 @@ public struct FrameSearch: Sendable {
             }
             guard !candIndices.isEmpty else { return [] }
             if candIndices.count * 2 < n {
-                var rows = [Float](repeating: 0, count: candIndices.count * d)
-                var singleRow = [Float](repeating: 0, count: d)
-                rows.withUnsafeMutableBufferPointer { dst in
-                    for (k, frameIdx) in candIndices.enumerated() {
-                        EmbeddingCodec.decode(embeddings.packed, into: &singleRow, offset: frameIdx * d, count: d)
-                        singleRow.withUnsafeBufferPointer { src in
-                            dst.baseAddress!.advanced(by: k * d).update(from: src.baseAddress!, count: d)
-                        }
-                    }
+                let candCount = candIndices.count
+                var candScores = [Float](repeating: 0, count: candCount)
+                let chunkSize = 256
+                let chunkCount = (candCount + chunkSize - 1) / chunkSize
+                let workerCount = max(1, min(chunkCount, ProcessInfo.processInfo.activeProcessorCount))
+                let chunksPerWorker = (chunkCount + workerCount - 1) / workerCount
+                final class SendableOut: @unchecked Sendable {
+                    let ptr: UnsafeMutablePointer<Float>
+                    init(_ ptr: UnsafeMutablePointer<Float>) { self.ptr = ptr }
                 }
-                var candScores = [Float](repeating: 0, count: candIndices.count)
-                rows.withUnsafeBufferPointer { m in
+                final class SendableIn: @unchecked Sendable {
+                    let ptr: UnsafePointer<Float>
+                    init(_ ptr: UnsafePointer<Float>) { self.ptr = ptr }
+                }
+                let packed = embeddings.packed
+                let indices = candIndices
+                query.withUnsafeBufferPointer { q in
                     candScores.withUnsafeMutableBufferPointer { out in
-                        vDSP_mmul(m.baseAddress!, 1, query, 1, out.baseAddress!, 1,
-                                  vDSP_Length(candIndices.count), 1, vDSP_Length(d))
+                        guard let qPtr = q.baseAddress, let outPtr = out.baseAddress else { return }
+                        let qBox = SendableIn(qPtr)
+                        let outBox = SendableOut(outPtr)
+                        DispatchQueue.concurrentPerform(iterations: workerCount) { workerIdx in
+                            let firstChunk = workerIdx * chunksPerWorker
+                            let endChunk = min(chunkCount, firstChunk + chunksPerWorker)
+                            guard firstChunk < endChunk else { return }
+                            var rows = [Float](repeating: 0, count: chunkSize * d)
+                            var singleRow = [Float](repeating: 0, count: d)
+                            for chunkIdx in firstChunk..<endChunk {
+                                let start = chunkIdx * chunkSize
+                                let count = min(chunkSize, candCount - start)
+                                rows.withUnsafeMutableBufferPointer { dst in
+                                    guard let dstPtr = dst.baseAddress else { return }
+                                    for k in 0..<count {
+                                        let frameIdx = indices[start + k]
+                                        EmbeddingCodec.decode(packed, into: &singleRow, offset: frameIdx * d, count: d)
+                                        singleRow.withUnsafeBufferPointer { src in
+                                            guard let srcPtr = src.baseAddress else { return }
+                                            dstPtr.advanced(by: k * d).update(from: srcPtr, count: d)
+                                        }
+                                    }
+                                }
+                                rows.withUnsafeBufferPointer { m in
+                                    guard let mPtr = m.baseAddress else { return }
+                                    vDSP_mmul(mPtr, 1, qBox.ptr, 1, outBox.ptr + start, 1,
+                                              vDSP_Length(count), 1, vDSP_Length(d))
+                                }
+                            }
+                        }
                     }
                 }
                 var best: [Int64: Int] = [:]        // media id -> candIndices position of its best frame

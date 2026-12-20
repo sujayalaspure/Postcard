@@ -77,10 +77,20 @@ extension AppModel {
             guard let self else { return }
 
             let audioPending = await Task.detached(priority: .utility) {
-                (try? store.fetchAudioIndexCandidates().count) ?? 0
+                do {
+                    return try store.fetchAudioIndexCandidates().count
+                } catch {
+                    PerfLog.event("PIPELINE", "fetchAudioIndexCandidates failed: \(error.localizedDescription)", warn: true)
+                    return 0
+                }
             }.value
             let vlmPending = await Task.detached(priority: .utility) {
-                (try? store.fetchVLMStoryCandidates(vlmModel: selectedVariant.rawValue).count) ?? 0
+                do {
+                    return try store.fetchVLMStoryCandidates(vlmModel: selectedVariant.rawValue).count
+                } catch {
+                    PerfLog.event("PIPELINE", "fetchVLMStoryCandidates failed: \(error.localizedDescription)", warn: true)
+                    return 0
+                }
             }.value
 
             guard (audioPending > 0 || vlmPending > 0), !Task.isCancelled else { return }
@@ -125,23 +135,28 @@ extension AppModel {
                         await speech?.unload()
                         return nil
                     } catch let error as LocalAIModelError {
-                        await speech?.unload()
                         // If WhisperKit failed to load/transcribe, fall back to SoundAnalysis alone.
                         if speech != nil && !Task.isCancelled {
+                            await speech?.unload()
                             notices.append("WhisperKit unavailable (\(error.description)); indexed sound tags only.")
                             let fallbackPipeline = PostcardIndexingPipeline(
                                 store: store,
                                 soundAnalyzer: soundAnalyzer,
                                 speechTranscriber: nil
                             )
-                            _ = try? await fallbackPipeline.run(stages: [.audio]) { progress in
-                                continuation.yield(progress)
+                            do {
+                                _ = try await fallbackPipeline.run(stages: [.audio]) { progress in
+                                    continuation.yield(progress)
+                                }
+                            } catch is CancellationError {
+                                return nil
+                            } catch {
+                                PerfLog.event("PIPELINE", "audio fallback failed: \(error.localizedDescription)", warn: true)
                             }
                         } else {
                             notices.append(error.description)
                         }
                     } catch {
-                        await speech?.unload()
                         notices.append("Audio indexing error: \(error.localizedDescription)")
                     }
                     await speech?.unload()
@@ -162,10 +177,8 @@ extension AppModel {
                         await vlmEngine.unload()
                         return nil
                     } catch let error as LocalAIModelError {
-                        await vlmEngine.unload()
                         notices.append(error.description)
                     } catch {
-                        await vlmEngine.unload()
                         notices.append("VLM story error: \(error.localizedDescription)")
                     }
                     await vlmEngine.unload()
@@ -175,20 +188,27 @@ extension AppModel {
             }
 
             await withTaskCancellationHandler {
-                var lastGridRefreshDone = 0
+                var lastGridRefreshAt: ContinuousClock.Instant = .now
                 var lastStage: PostcardIndexStage?
                 for await progress in updates {
+                    let existingStart: Date
+                    if let current = self.postcardPipelineState, current.stage == progress.stage {
+                        existingStart = current.startedAt
+                    } else {
+                        existingStart = .now
+                    }
                     self.postcardPipelineState = PostcardPipelineState(
                         stage: progress.stage,
                         done: progress.done,
                         total: progress.total,
                         currentPath: progress.currentPath,
-                        startedAt: self.postcardPipelineState?.stage == progress.stage
-                            ? self.postcardPipelineState!.startedAt : .now
+                        startedAt: existingStart
                     )
-                    if progress.stage != lastStage || progress.done - lastGridRefreshDone >= 5 {
+                    let now = ContinuousClock.now
+                    let elapsed = now - lastGridRefreshAt
+                    if progress.stage != lastStage || elapsed >= .milliseconds(2500) {
                         lastStage = progress.stage
-                        lastGridRefreshDone = progress.done
+                        lastGridRefreshAt = now
                         NotificationCenter.default.post(name: .postcardGridShouldReload, object: nil)
                     }
                 }

@@ -80,6 +80,7 @@ public struct PostcardDetailRoute: Equatable, Sendable {
 public struct PostcardRootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var modePillNamespace
 
     @State private var mode: PostcardMode = .library
     @State private var mediaFilter: PostcardMediaFilter = .all
@@ -90,6 +91,7 @@ public struct PostcardRootView: View {
     @State private var committedQuery = ""
     @State private var detailRoute: PostcardDetailRoute?
     @State private var showDrivesPopover = false
+    @State private var slashKeyMonitor: Any?
     @FocusState private var isSearchFocused: Bool
 
     public init() {}
@@ -123,6 +125,28 @@ public struct PostcardRootView: View {
             if show {
                 isSearchFocused = true
                 model.showSearch = false
+            }
+        }
+        .onAppear {
+            guard slashKeyMonitor == nil else { return }
+            slashKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                guard event.charactersIgnoringModifiers == "/",
+                      mods.isDisjoint(with: [.command, .control, .option]) else {
+                    return event
+                }
+                if let responder = NSApp.keyWindow?.firstResponder,
+                   responder is NSText || responder is NSTextField {
+                    return event
+                }
+                isSearchFocused = true
+                return nil
+            }
+        }
+        .onDisappear {
+            if let monitor = slashKeyMonitor {
+                NSEvent.removeMonitor(monitor)
+                slashKeyMonitor = nil
             }
         }
         .sheet(isPresented: $model.showStats) {
@@ -178,11 +202,13 @@ public struct PostcardRootView: View {
                     Circle()
                         .fill(hasOffline ? PostcardTheme.inferredAccent : Color.green)
                         .frame(width: 7, height: 7)
+                        .transition(.scale.combined(with: .opacity))
                 }
 
                 Text(drivesPillTitle)
                     .font(.callout.weight(.medium))
                     .monospacedDigit()
+                    .contentTransition(.numericText())
                     .lineLimit(1)
             }
             .padding(.horizontal, 10)
@@ -234,20 +260,6 @@ public struct PostcardRootView: View {
 
     private var topBar: some View {
         HStack(spacing: 12) {
-            Button {
-                withAnimation(.ui(reduceMotion, 0.16)) {
-                    detailRoute = nil
-                }
-            } label: {
-                Label("Back", systemImage: "chevron.left")
-                    .labelStyle(.iconOnly)
-                    .frame(width: 26, height: 26)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(detailRoute == nil)
-            .help(detailRoute == nil ? "Back" : "Back to \(detailRoute?.sourceTitle ?? "Library")")
-
             searchField
 
             modeSwitcher
@@ -339,7 +351,7 @@ public struct PostcardRootView: View {
             ForEach(PostcardMode.allCases.filter { $0 != .trips }) { item in
                 let isSelected = mode == item
                 Button {
-                    withAnimation(.ui(reduceMotion, 0.16)) {
+                    withAnimation(PostcardMotion.control(reduceMotion)) {
                         detailRoute = nil
                         mode = item
                     }
@@ -349,10 +361,13 @@ public struct PostcardRootView: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .foregroundStyle(isSelected ? PostcardTheme.activePillInk : PostcardTheme.primaryInk)
-                        .background(
-                            isSelected ? PostcardTheme.activePillFill : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        )
+                        .background {
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(PostcardTheme.activePillFill)
+                                    .matchedGeometryEffect(id: "mode-pill", in: modePillNamespace)
+                            }
+                        }
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -368,7 +383,7 @@ public struct PostcardRootView: View {
 
     private var tripsButton: some View {
         Button {
-            withAnimation(.ui(reduceMotion, 0.16)) {
+            withAnimation(PostcardMotion.control(reduceMotion)) {
                 detailRoute = nil
                 mode = mode == .trips ? .library : .trips
             }
@@ -406,7 +421,7 @@ public struct PostcardRootView: View {
                         mediaKind: mediaFilter.gridKindFilter,
                         externalSearchQuery: committedQuery
                     ) { mediaID, contextIDs, sourceTitle in
-                        withAnimation(.ui(reduceMotion, 0.16)) {
+                        withAnimation(PostcardMotion.detail(reduceMotion)) {
                             detailRoute = PostcardDetailRoute(
                                 mediaID: mediaID,
                                 contextIDs: contextIDs,
@@ -417,6 +432,7 @@ public struct PostcardRootView: View {
                 }
             }
             .opacity(detailRoute == nil ? 1 : 0)
+            .scaleEffect(detailRoute == nil || reduceMotion ? 1 : 0.992)
             .allowsHitTesting(detailRoute == nil)
 
             if let route = detailRoute {
@@ -430,7 +446,7 @@ public struct PostcardRootView: View {
                         }
                     ),
                     onBack: {
-                        withAnimation(.ui(reduceMotion, 0.16)) {
+                        withAnimation(PostcardMotion.detail(reduceMotion)) {
                             detailRoute = nil
                         }
                     },
@@ -442,17 +458,15 @@ public struct PostcardRootView: View {
                         if let pid = detail.placeID, model.selectedPlaceID == pid {
                             model.selectedPlaceID = nil
                         }
-                        withAnimation(.ui(reduceMotion, 0.16)) {
+                        withAnimation(PostcardMotion.detail(reduceMotion)) {
                             detailRoute = nil
                             mode = .map
                         }
-                        Task { @MainActor in
-                            await Task.yield()
-                            _ = model.showOnMap(detail: detail)
-                        }
+                        _ = model.showOnMap(detail: detail)
                     }
                 )
                 .background(PostcardTheme.canvasBackground)
+                .transition(PostcardMotion.detailTransition(reduceMotion))
             }
         }
     }

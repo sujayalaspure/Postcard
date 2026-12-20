@@ -5,6 +5,7 @@ import MapKit
 import QuartzCore
 import SwiftUI
 import TLEModels
+import TLEStore
 
 // MARK: - Zoom & Style Helpers
 
@@ -229,6 +230,8 @@ public final class PostcardTripPlayer {
     private static let dwellSeconds = 2.5
     private static let settleDistance = 5_000.0
     private static let maxStopThumbs = 6
+    private static let maxCachedPlaces = 32
+    private static let maxCachedStops = 64
 
     public init() {}
 
@@ -576,6 +579,9 @@ public final class PostcardTripPlayer {
                 all.append(contentsOf: cached)
             } else {
                 let loaded = await model.loadMedia(inPlace: id)
+                if mediaCache.count >= Self.maxCachedPlaces {
+                    mediaCache.removeAll(keepingCapacity: true)
+                }
                 mediaCache[id] = loaded
                 all.append(contentsOf: loaded)
             }
@@ -586,6 +592,9 @@ public final class PostcardTripPlayer {
             viewable.filter { FileManager.default.fileExists(atPath: $0.path) }
         }.value
         let chosen = Self.evenlySpaced(online, limit: Self.maxStopThumbs)
+        if pickedCache.count >= Self.maxCachedStops {
+            pickedCache.removeAll(keepingCapacity: true)
+        }
         pickedCache[stop.id] = chosen
         return chosen
     }
@@ -647,6 +656,7 @@ public struct PostcardMKMapView: NSViewRepresentable {
     public let includeInferred: Bool
     public let yearMonthFilter: PlaceFilter
     public let storeURL: URL?
+    public let sharedStore: LibraryStore?
     public let tripPlayer: PostcardTripPlayer
     public let zoomRequest: PostcardMapZoomRequest?
     public let onConsumeZoomRequest: () -> Void
@@ -674,6 +684,7 @@ public struct PostcardMKMapView: NSViewRepresentable {
         includeInferred: Bool,
         yearMonthFilter: PlaceFilter,
         storeURL: URL?,
+        sharedStore: LibraryStore? = nil,
         tripPlayer: PostcardTripPlayer,
         zoomRequest: PostcardMapZoomRequest?,
         onConsumeZoomRequest: @escaping () -> Void,
@@ -700,6 +711,7 @@ public struct PostcardMKMapView: NSViewRepresentable {
         self.includeInferred = includeInferred
         self.yearMonthFilter = yearMonthFilter
         self.storeURL = storeURL
+        self.sharedStore = sharedStore
         self.tripPlayer = tripPlayer
         self.zoomRequest = zoomRequest
         self.onConsumeZoomRequest = onConsumeZoomRequest
@@ -1042,7 +1054,14 @@ extension PostcardMKMapView {
         private var playbackMarkerAnnotation: PlaybackMarkerAnnotation?
 
         private var mediaFetchTask: Task<Void, Never>?
-        private var lastMediaQueryKey: String?
+        private struct MediaQueryKey: Equatable {
+            var minLatQ: Int64
+            var maxLatQ: Int64
+            var minLonQ: Int64
+            var maxLonQ: Int64
+            var filter: MediaGridFilter
+        }
+        private var lastMediaQueryKey: MediaQueryKey?
         private var isHandlingProgrammaticSelect = false
 
         init(parent: PostcardMKMapView) {
@@ -1309,7 +1328,9 @@ extension PostcardMKMapView {
         }
 
         private func scheduleViewportMediaRefresh(immediate: Bool = false) {
-            guard let mapView, let storeURL = parent.storeURL else { return }
+            guard let mapView, (parent.sharedStore != nil || parent.storeURL != nil) else { return }
+            let sharedStore = parent.sharedStore
+            let storeURL = parent.storeURL
             guard !parent.tripPlayer.isActive,
                   mapView.region.span.latitudeDelta <= Self.detailZoomLatDeltaThreshold else {
                 mediaFetchTask?.cancel()
@@ -1335,7 +1356,13 @@ extension PostcardMKMapView {
                 includeHidden: false,
                 gpsFilter: parent.includeInferred ? .all : .realOnly
             )
-            let key = "\(round(minLat * 1000)):\(round(maxLat * 1000)):\(round(minLon * 1000)):\(round(maxLon * 1000)):\(filter.hashValue)"
+            let key = MediaQueryKey(
+                minLatQ: Int64((minLat * 1000).rounded()),
+                maxLatQ: Int64((maxLat * 1000).rounded()),
+                minLonQ: Int64((minLon * 1000).rounded()),
+                maxLonQ: Int64((maxLon * 1000).rounded()),
+                filter: filter
+            )
             if key == lastMediaQueryKey && !immediate { return }
             lastMediaQueryKey = key
 
@@ -1346,9 +1373,43 @@ extension PostcardMKMapView {
                     try? await Task.sleep(for: .milliseconds(80))
                 }
                 guard !Task.isCancelled else { return }
-                let points = await Task.detached(priority: .userInitiated) {
-                    (try? RouteImportService(databaseURL: storeURL)
-                        .fetchMediaMarkersInBounds(bounds: bounds, filter: filter, limit: markerLimit)) ?? []
+                let points: [MapMediaPoint] = await Task.detached(priority: .userInitiated) {
+                    if let sharedStore {
+                        do {
+                            return try sharedStore.fetchMediaMarkersInBounds(
+                                minLat: bounds.minLat,
+                                maxLat: bounds.maxLat,
+                                minLon: bounds.minLon,
+                                maxLon: bounds.maxLon,
+                                filter: filter,
+                                limit: markerLimit
+                            ).map { row in
+                                MapMediaPoint(
+                                    id: row.id,
+                                    path: row.path,
+                                    kind: row.kind,
+                                    size: row.size,
+                                    capturedLocal: row.capturedLocal,
+                                    latitude: row.latitude,
+                                    longitude: row.longitude,
+                                    isInferred: row.isInferred,
+                                    placeID: row.placeID,
+                                    placeName: row.placeName
+                                )
+                            }
+                        } catch {
+                            PerfLog.event("MAP_MARKERS", "GRDB query failed: \(error.localizedDescription)", warn: true)
+                            return []
+                        }
+                    }
+                    guard let storeURL else { return [] }
+                    do {
+                        return try RouteImportService(databaseURL: storeURL)
+                            .fetchMediaMarkersInBounds(bounds: bounds, filter: filter, limit: markerLimit)
+                    } catch {
+                        PerfLog.event("MAP_MARKERS", "fallback query failed: \(error.localizedDescription)", warn: true)
+                        return []
+                    }
                 }.value
                 guard !Task.isCancelled, let self, let mapView = self.mapView else { return }
                 guard mapView.region.span.latitudeDelta <= Self.detailZoomLatDeltaThreshold else { return }

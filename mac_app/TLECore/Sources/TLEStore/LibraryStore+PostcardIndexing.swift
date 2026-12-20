@@ -26,6 +26,34 @@ public struct VLMStoryCandidate: Sendable, Hashable {
     }
 }
 
+public struct AudioAnalysisWrite: Sendable {
+    public var mediaID: Int64
+    public var soundTags: [String]
+    public var transcript: String?
+
+    public init(mediaID: Int64, soundTags: [String], transcript: String?) {
+        self.mediaID = mediaID
+        self.soundTags = soundTags
+        self.transcript = transcript
+    }
+}
+
+public struct VLMStoryWrite: Sendable {
+    public var mediaID: Int64
+    public var vlmModel: String
+    public var story: String?
+    public var actions: [String]
+    public var objects: [String]
+
+    public init(mediaID: Int64, vlmModel: String, story: String?, actions: [String], objects: [String]) {
+        self.mediaID = mediaID
+        self.vlmModel = vlmModel
+        self.story = story
+        self.actions = actions
+        self.objects = objects
+    }
+}
+
 extension LibraryStore {
     /// Video items whose audio/speech pass has not run yet.
     public func fetchAudioIndexCandidates(underFolders folders: [String]? = nil) throws -> [AudioIndexCandidate] {
@@ -58,19 +86,28 @@ extension LibraryStore {
 
     /// Persists sound tags, speech transcript, and `audio_indexed_at`, then syncs `media_fts`.
     public func saveAudioAnalysis(mediaID: Int64, soundTags: [String], transcript: String?) throws {
-        let trimmedTranscript = transcript?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let storedTranscript = (trimmedTranscript?.isEmpty == false) ? trimmedTranscript : nil
+        try saveAudioAnalysisBatch([AudioAnalysisWrite(mediaID: mediaID, soundTags: soundTags, transcript: transcript)])
+    }
+
+    /// Persists a batch of audio/speech analysis results in a single write transaction.
+    public func saveAudioAnalysisBatch(_ items: [AudioAnalysisWrite]) throws {
+        guard !items.isEmpty else { return }
+        let nowISO = Timestamps.iso(Date())
         try pool.write { db in
-            guard try Bool.fetchOne(db, sql: "SELECT 1 FROM media WHERE id = ?", arguments: [mediaID]) == true else {
-                return
+            for item in items {
+                guard try Bool.fetchOne(db, sql: "SELECT 1 FROM media WHERE id = ?", arguments: [item.mediaID]) == true else {
+                    continue
+                }
+                let trimmedTranscript = item.transcript?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let storedTranscript = (trimmedTranscript?.isEmpty == false) ? trimmedTranscript : nil
+                try db.execute(sql: """
+                    UPDATE media
+                    SET transcript_text = ?, audio_indexed_at = ?
+                    WHERE id = ?
+                    """, arguments: [storedTranscript, nowISO, item.mediaID])
+                try Self.replaceAutoTags(db, mediaID: item.mediaID, groupKind: .sound, labels: item.soundTags)
+                try Self.rebuildMediaFTS(db, mediaID: item.mediaID)
             }
-            try db.execute(sql: """
-                UPDATE media
-                SET transcript_text = ?, audio_indexed_at = ?
-                WHERE id = ?
-                """, arguments: [storedTranscript, Timestamps.iso(Date()), mediaID])
-            try Self.replaceAutoTags(db, mediaID: mediaID, groupKind: .sound, labels: soundTags)
-            try Self.rebuildMediaFTS(db, mediaID: mediaID)
         }
     }
 
@@ -139,21 +176,37 @@ extension LibraryStore {
         actions: [String],
         objects: [String]
     ) throws {
-        let trimmedStory = story?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let storedStory = (trimmedStory?.isEmpty == false) ? trimmedStory : nil
+        try saveVLMStoryBatch([
+            VLMStoryWrite(
+                mediaID: mediaID,
+                vlmModel: vlmModel,
+                story: story,
+                actions: actions,
+                objects: objects
+            )
+        ])
+    }
+
+    /// Saves a batch of VLM story results in a single write transaction.
+    public func saveVLMStoryBatch(_ items: [VLMStoryWrite]) throws {
+        guard !items.isEmpty else { return }
         try pool.write { db in
-            guard try Bool.fetchOne(db, sql: "SELECT 1 FROM media WHERE id = ?", arguments: [mediaID]) == true else {
-                return
+            for item in items {
+                guard try Bool.fetchOne(db, sql: "SELECT 1 FROM media WHERE id = ?", arguments: [item.mediaID]) == true else {
+                    continue
+                }
+                let trimmedStory = item.story?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let storedStory = (trimmedStory?.isEmpty == false) ? trimmedStory : nil
+                try db.execute(sql: """
+                    UPDATE media
+                    SET story_text = CASE WHEN story_edited = 0 THEN ? ELSE story_text END,
+                        vlm_model = ?
+                    WHERE id = ?
+                    """, arguments: [storedStory, item.vlmModel, item.mediaID])
+                try Self.replaceAutoTags(db, mediaID: item.mediaID, groupKind: .action, labels: item.actions)
+                try Self.replaceAutoTags(db, mediaID: item.mediaID, groupKind: .picture, labels: item.objects)
+                try Self.rebuildMediaFTS(db, mediaID: item.mediaID)
             }
-            try db.execute(sql: """
-                UPDATE media
-                SET story_text = CASE WHEN story_edited = 0 THEN ? ELSE story_text END,
-                    vlm_model = ?
-                WHERE id = ?
-                """, arguments: [storedStory, vlmModel, mediaID])
-            try Self.replaceAutoTags(db, mediaID: mediaID, groupKind: .action, labels: actions)
-            try Self.replaceAutoTags(db, mediaID: mediaID, groupKind: .picture, labels: objects)
-            try Self.rebuildMediaFTS(db, mediaID: mediaID)
         }
     }
 }

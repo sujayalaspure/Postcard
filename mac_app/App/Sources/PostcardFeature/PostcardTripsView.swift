@@ -166,7 +166,7 @@ public struct PostcardTripsView: View {
                         includeInferred: includeInferred,
                         selectedMediaID: $selectedDrawerMediaID,
                         onClose: {
-                            withAnimation(.ui(reduceMotion, 0.18)) {
+                            withAnimation(PostcardMotion.panel(reduceMotion)) {
                                 drawerTarget = nil
                                 model.selectedPlaceID = nil
                             }
@@ -178,7 +178,7 @@ public struct PostcardTripsView: View {
                         onOpenDetail: onOpenDetail
                     )
                     .frame(width: 380)
-                    .transition(.move(edge: .trailing))
+                    .transition(PostcardMotion.trailingPanelTransition(reduceMotion))
                 } else if showTripsSidebar {
                     Divider().overlay(PostcardTheme.hairlineBorder)
                     PostcardTripsSidebar(
@@ -191,11 +191,11 @@ public struct PostcardTripsView: View {
                         onZoomToRoute: { route in zoomToRoute(route) },
                         onAssignRouteToTrip: { route, tripID in assignRoute(route, toTripID: tripID) },
                         onClose: {
-                            withAnimation(.ui(reduceMotion, 0.18)) { showTripsSidebar = false }
+                            withAnimation(PostcardMotion.panel(reduceMotion)) { showTripsSidebar = false }
                         }
                     )
                     .frame(width: 340)
-                    .transition(.move(edge: .trailing))
+                    .transition(PostcardMotion.trailingPanelTransition(reduceMotion))
                 }
             }
         }
@@ -444,17 +444,18 @@ public struct PostcardTripsView: View {
                 includeInferred: includeInferred,
                 yearMonthFilter: model.filter,
                 storeURL: model.store?.url,
+                sharedStore: model.store,
                 tripPlayer: tripPlayer,
                 zoomRequest: zoomRequest,
                 onConsumeZoomRequest: { zoomRequest = nil },
                 onSelectPlace: { place in
-                    withAnimation(.ui(reduceMotion, 0.16)) {
+                    withAnimation(PostcardMotion.panel(reduceMotion)) {
                         model.selectedPlaceID = place.id
                         drawerTarget = .place(place)
                     }
                 },
                 onSelectCluster: { clusterPlaces in
-                    withAnimation(.ui(reduceMotion, 0.16)) {
+                    withAnimation(PostcardMotion.panel(reduceMotion)) {
                         drawerTarget = .cluster(places: clusterPlaces, label: nil)
                     }
                 },

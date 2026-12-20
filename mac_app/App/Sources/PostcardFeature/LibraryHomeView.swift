@@ -222,7 +222,9 @@ public struct LibraryHomeView: View {
             Text(matchCountLabel)
                 .font(.callout.weight(.medium))
                 .monospacedDigit()
+                .contentTransition(.numericText())
                 .foregroundStyle(PostcardTheme.secondaryInk)
+                .animation(.snappy(duration: 0.2, extraBounce: 0), value: matchCountLabel)
                 .fixedSize()
         }
         .padding(.horizontal, 14)
