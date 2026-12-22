@@ -16,14 +16,14 @@ public enum UIVersion: String, Codable, Sendable, CaseIterable, Identifiable {
 
 /// Sidebar entries of the Settings window.
 public enum SettingsPane: Sendable, CaseIterable, Identifiable {
-    case map, places, search, storyModel, scanning, library, agents, about
+    case you, map, places, search, models, scanning, library, agents, about
 
     public var id: Self { self }  // List selection matches rows by id
 
     /// Panes with at least one option the given interface uses.
     public static func panes(for version: UIVersion) -> [SettingsPane] {
-        // Only the Postcard pipeline writes stories and transcribes speech.
-        allCases.filter { $0 != .storyModel || version == .v2 }
+        // Only Postcard uses stories, speech, and the You and things filters.
+        allCases.filter { ($0 != .models && $0 != .you) || version == .v2 }
     }
 }
 

@@ -48,7 +48,7 @@ V1 and V2 share `TLECore`, the same SQLite library database, and the same extern
 
 ### Parked for V2 Phase 2
 - Video thumbnail hover-scrubbing
-- People detection and face clustering
+- People detection and face clustering (finding only the user and their things is built: Settings → You)
 
 ### Out of Scope
 - MCP integration and cloud LLM calls

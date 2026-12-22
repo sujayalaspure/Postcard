@@ -33,12 +33,12 @@ let package = Package(
                 .product(name: "TLELibrary", package: "TLECore"),
                 .product(name: "TLEVision", package: "TLECore"),
             ],
-            resources: [.copy("Resources/BuyMeACoffeeQR.png")]
+            resources: [.copy("Resources/BuyMeACoffeeQR.png"), .copy("Resources/upiQR.PNG")]
         ),
         .target(name: "MomentsFeature", dependencies: ["AppCore", .product(name: "TLEModels", package: "TLECore")]),
         .target(name: "MapFeature", dependencies: ["AppCore", "MomentsFeature", .product(name: "TLEModels", package: "TLECore")]),
         .target(name: "GalleryFeature", dependencies: ["AppCore", .product(name: "TLEModels", package: "TLECore")]),
-        .target(name: "LibraryFeature", dependencies: ["AppCore", .product(name: "TLEModels", package: "TLECore"), .product(name: "TLELibrary", package: "TLECore")]),
+        .target(name: "LibraryFeature", dependencies: ["AppCore", .product(name: "TLEModels", package: "TLECore"), .product(name: "TLELibrary", package: "TLECore"), .product(name: "TLEVision", package: "TLECore")]),
         .target(name: "RecapFeature", dependencies: ["AppCore", .product(name: "TLEModels", package: "TLECore")]),
         .target(
             name: "PostcardFeature",

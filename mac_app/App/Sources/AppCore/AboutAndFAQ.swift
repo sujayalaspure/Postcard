@@ -16,6 +16,11 @@ public enum Credits {
         Bundle.module.url(forResource: "BuyMeACoffeeQR", withExtension: "png").flatMap(NSImage.init(contentsOf:))
     }
 
+    /// UPI payment QR code (bundled image, light on dark).
+    public static var upiQR: NSImage? {
+        Bundle.module.url(forResource: "upiQR", withExtension: "PNG").flatMap(NSImage.init(contentsOf:))
+    }
+
     public static var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
     }
@@ -28,6 +33,7 @@ public struct AboutView: View {
     let onShowFAQ: () -> Void
     /// Set when shown in a sheet (adds a Done button).
     let onDone: (() -> Void)?
+    @State private var showsUPI = false
 
     public init(onShowFAQ: @escaping () -> Void, onDone: (() -> Void)? = nil) {
         self.onShowFAQ = onShowFAQ; self.onDone = onDone
@@ -69,21 +75,45 @@ public struct AboutView: View {
                     HStack(spacing: 16) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Enjoying the app?").font(.headline)
-                            Text("Scan the code with your phone, or open the page here.")
+                            Text(showsUPI ? "Scan the code with any UPI app." : "Scan the code with your phone, or open the page here.")
                                 .font(.callout).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
-                            Link(destination: Credits.buyMeACoffee) {
-                                // Own fill: a prominent button turns grey in inactive windows, hiding the black text.
-                                Label("Buy me a coffee", systemImage: "cup.and.saucer.fill")
-                                    .foregroundStyle(.black)
-                                    .padding(.horizontal, 12).padding(.vertical, 5)
-                                    .background(Color(red: 1, green: 0.87, blue: 0), in: RoundedRectangle(cornerRadius: 6))
+                            HStack(spacing: 8) {
+                                Link(destination: Credits.buyMeACoffee) {
+                                    // Own fill: a prominent button turns grey in inactive windows, hiding the black text.
+                                    Label("Buy me a coffee", systemImage: "cup.and.saucer.fill")
+                                        .foregroundStyle(.black)
+                                        .padding(.horizontal, 12).padding(.vertical, 5)
+                                        .background(Color(red: 1, green: 0.87, blue: 0), in: RoundedRectangle(cornerRadius: 6))
+                                }
+                                Button { showsUPI.toggle() } label: {
+                                    UPIMark()
+                                        .frame(width: 12, height: 16)
+                                        .padding(.horizontal, 9).padding(.vertical, 5)
+                                        .background(.white, in: RoundedRectangle(cornerRadius: 6))
+                                        .overlay { if showsUPI { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 2) } }
+                                        .contentShape(Rectangle())
+                                }
+                                .help(showsUPI ? "Show the Buy me a coffee code" : "Pay with UPI")
+                                .accessibilityLabel("UPI code")
+                                .accessibilityAddTraits(showsUPI ? .isSelected : [])
                             }
                             .buttonStyle(.plain)
                             .padding(.top, 6)
                         }
                         Spacer(minLength: 0)
-                        if let qr = Credits.buyMeACoffeeQR {
+                        if showsUPI, let qr = Credits.upiQR {
+                            Image(nsImage: qr)
+                                .resizable().interpolation(.high)
+                                .scaledToFill()     // crops the image's empty sides
+                                .frame(width: 112, height: 112)
+                                .clipped()
+                                // Dark on light, which every scanner reads; the rotation puts the logo's hues back.
+                                .colorInvert().hueRotation(.degrees(180))
+                                .padding(6)
+                                .background(.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .accessibilityLabel("QR code for paying with UPI")
+                        } else if let qr = Credits.buyMeACoffeeQR {
                             Image(nsImage: qr)
                                 .resizable().interpolation(.high)
                                 .frame(width: 112, height: 112)
@@ -109,6 +139,29 @@ public struct AboutView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.bottom, 20)
+    }
+}
+
+/// The UPI logo's two arrowheads.
+private struct UPIMark: View {
+    var body: some View {
+        ZStack {
+            Arrow(shift: 0.3).fill(Color(red: 0.05, green: 0.53, blue: 0.25))
+            Arrow(shift: 0).fill(Color(red: 0.93, green: 0.46, blue: 0.13))
+        }
+    }
+
+    private struct Arrow: Shape {
+        let shift: CGFloat
+        func path(in r: CGRect) -> Path {
+            let w = r.width * 0.7, x = r.minX + r.width * shift
+            return Path { p in
+                p.move(to: CGPoint(x: x + w * 0.5, y: r.minY))
+                p.addLine(to: CGPoint(x: x + w, y: r.midY))
+                p.addLine(to: CGPoint(x: x, y: r.maxY))
+                p.closeSubpath()
+            }
+        }
     }
 }
 
@@ -204,13 +257,13 @@ enum FAQ {
         FAQItem(section: "Privacy", question: "Is my location history sensitive? How is it protected?",
                 answer: "Yes: the library shows where you were and when. It stays on your Mac and is protected by your macOS user account (and by FileVault, if it's on). It isn't encrypted separately, so anyone who can log in to your Mac account could open it. Be careful when sharing an exported library file or a recap poster, since they contain places and dates."),
         FAQItem(section: "Privacy", question: "Does the app recognise faces?",
-                answer: "No. It doesn't identify people. Search can tell whether a person is in a frame (\"someone is here\"), but not who it is."),
+                answer: "Only yours, and only if you ask. In Settings → You you can tag your own face and find photos of yourself. To do that, the app compares the faces in your photos with the ones you tagged, on this Mac, and stores a list of numbers for each face in the library database. It never names or groups anyone else. An AI agent you connect can read that database. Without the face model, search can only tell that a person is in a frame, not who it is."),
 
         // Internet & offline
         FAQItem(section: "Internet & offline", question: "Does the app work fully offline?",
                 answer: "Almost everything works offline: scanning folders, reading GPS and dates, places, trips, the gallery, video playback, the year recap poster, search inside photos and videos, and indexing. Only the map background and looking up new place names need the internet."),
         FAQItem(section: "Internet & offline", question: "Why does it use the internet at all?",
-                answer: "Three things, all through Apple:\n• Map tiles. The map is Apple Maps (MapKit), which downloads map images for the area you're looking at.\n• Place names. To show \"Hampi\" instead of coordinates, the app asks Apple's geocoder for the name of each place. You can turn this off in Settings → Places → Look up place names.\n• Dictation on older macOS. On macOS 14–15 the note dictation (mic button) can use Apple's speech servers. On macOS 26 and later it runs on this Mac after a one-time model download.\nThe app itself never contacts any other server."),
+                answer: "Four things. The first three go through Apple:\n• Map tiles. The map is Apple Maps (MapKit), which downloads map images for the area you're looking at.\n• Place names. To show \"Hampi\" instead of coordinates, the app asks Apple's geocoder for the name of each place. You can turn this off in Settings → Places → Look up place names.\n• Dictation on older macOS. On macOS 14–15 the note dictation (mic button) can use Apple's speech servers. On macOS 26 and later it runs on this Mac after a one-time model download.\n• AI models. The story, speech and face models are downloaded once from Hugging Face. Only the model files are fetched; nothing about you or your photos is sent.\nThe app itself never contacts any other server."),
         FAQItem(section: "Internet & offline", question: "What exactly is sent when place names are looked up?",
                 answer: "Only one coordinate per place (the centre of a cluster of photos), sent to Apple's geocoding service, which replies with a name. No photos, file names, dates or other details are sent. Each place is looked up once and the name is saved, so it's not repeated. Turn \"Look up place names\" off to send nothing; you can still name places yourself."),
         FAQItem(section: "Internet & offline", question: "What does Apple see when the map loads?",

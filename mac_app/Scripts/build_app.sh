@@ -14,7 +14,7 @@ APP_PKG="$ROOT/App"
 OUT="$ROOT/build"
 NAME="Postcard"
 BUNDLE_ID="com.sujayalaspure.TravelLocationExtractor"
-VERSION="0.2.0"
+VERSION="0.3.0"
 CONFIG="release"
 [[ "${1:-}" == "--debug" ]] && CONFIG="debug"
 

@@ -201,17 +201,20 @@ public struct V2ModelStorageReport: Sendable, Hashable {
     public let clipEntry: V2ModelStorageEntry
     public let vlmEntry: V2ModelStorageEntry
     public let whisperEntry: V2ModelStorageEntry
+    public let faceEntry: V2ModelStorageEntry
     public let clipVariant: String?
 
     public init(
         clipEntry: V2ModelStorageEntry,
         vlmEntry: V2ModelStorageEntry,
         whisperEntry: V2ModelStorageEntry,
+        faceEntry: V2ModelStorageEntry,
         clipVariant: String?
     ) {
         self.clipEntry = clipEntry
         self.vlmEntry = vlmEntry
         self.whisperEntry = whisperEntry
+        self.faceEntry = faceEntry
         self.clipVariant = clipVariant
     }
 }
@@ -223,7 +226,8 @@ extension AppModel {
         includeHidden: Bool = false,
         gpsFilter: GPSLocationFilter = .all,
         placeID: Int64? = nil,
-        query: String? = nil
+        query: String? = nil,
+        subjectIDs: Set<Int64> = []
     ) -> MediaGridFilter {
         MediaGridFilter(
             years: filter.years,
@@ -232,7 +236,8 @@ extension AppModel {
             includeHidden: includeHidden,
             gpsFilter: gpsFilter,
             placeID: placeID,
-            query: query
+            query: query,
+            subjectIDs: subjectIDs
         )
     }
 
@@ -784,10 +789,23 @@ extension AppModel {
                 sizeBytes: whisperInstalled ? whisperBytes : nil
             )
 
+            // 4. AuraFace (finds the user in photos)
+            let faceInstalled = FaceModelFiles.isInstalled
+            let faceEntry = V2ModelStorageEntry(
+                id: "face",
+                title: "AuraFace (Faces)",
+                subtitle: "Finds you in photos. By fal, Apache 2.0 licence",
+                isInstalled: faceInstalled,
+                statusText: faceInstalled ? "Installed" : "Not installed",
+                directoryPath: FaceModelFiles.package.deletingLastPathComponent().path,
+                sizeBytes: faceInstalled ? Self.directorySizeBytes(at: FaceModelFiles.package) : FaceModelFiles.downloadBytes
+            )
+
             return V2ModelStorageReport(
                 clipEntry: clipEntry,
                 vlmEntry: vlmEntry,
                 whisperEntry: whisperEntry,
+                faceEntry: faceEntry,
                 clipVariant: clipVariant
             )
         }.value

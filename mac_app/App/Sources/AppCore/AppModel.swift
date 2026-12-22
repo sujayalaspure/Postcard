@@ -176,6 +176,18 @@ public final class AppModel {
     @ObservationIgnored var postcardPipelineTask: Task<Void, Never>?
     @ObservationIgnored var shouldRunPostcardStagesAfterVisual = false
 
+    // MARK: You and your things (see AppModel+Subjects.swift)
+    public internal(set) var subjects: [Subject] = []
+    public internal(set) var subjectScan: SubjectScanState?
+    /// Photos the last scan skipped because their drive wasn't connected.
+    public internal(set) var subjectScanOffline = 0
+    public internal(set) var isFaceModelInstalled = false
+    /// 0...1 while the face model downloads, else nil.
+    public internal(set) var faceModelProgress: Double?
+    @ObservationIgnored var faceModel: FaceModel?
+    @ObservationIgnored var faceModelTask: Task<Void, Never>?
+    @ObservationIgnored var subjectScanTask: Task<Void, Never>?
+
     private var scanHandle: ScanHandle?
     private var scanTask: Task<Void, Never>?
     private var namingTask: Task<Void, Never>?

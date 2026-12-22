@@ -13,7 +13,7 @@
 - **Performance-First Rule:** Browsing, search, filtering, scrolling, and map interactions must stay within the 16 ms frame budget tracked by `PerfLog`. Heavy AI passes run once or occasionally in the background; runtime screens query precomputed SQLite tables and vectors.
 - **MCP Excluded:** `TLEMCP` remains untouched for V1 compatibility. V2 adds no MCP features and makes no cloud LLM calls; all inference and search run locally on Apple Silicon (verified against M3 Pro, 18 GB unified memory).
 - **Offline Drive Behavior:** Original files on external drives are never modified or copied into local cache. Natural-language search, capture metadata, place names, tags, and VLM story text remain available from SQLite anytime, while thumbnails and media playback load only when drives are connected (showing `Offline` placeholders otherwise).
-- **Parked for Phase 2:** Video thumbnail hover-scrubbing and People detection / face clustering are parked so Phase 1 runtime frame budgets stay protected.
+- **Parked for Phase 2:** Video thumbnail hover-scrubbing and People detection / face clustering are parked so Phase 1 runtime frame budgets stay protected. **Partly delivered:** Settings → You finds the user and the things they own on demand; clustering or naming other people is still parked.
 - **Local AI Stack:**
   - **Embeddings:** `MobileCLIP2-S2` (512-dim Core ML `.mlpackage` image and text encoders, with `s0` fallback).
   - **VLM Story:** `mlx-community/Qwen3-VL-4B-Instruct-4bit` via `mlx-swift-lm` `MLXVLM` (with optional `Qwen3-VL-2B-Instruct-4bit` fallback), unloaded immediately after the pass finishes or pauses.

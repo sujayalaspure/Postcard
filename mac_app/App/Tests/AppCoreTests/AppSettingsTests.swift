@@ -25,8 +25,8 @@ import Testing
         #expect(UIVersion.v2.label == "Postcard")
     }
 
-    @Test func storyModelPaneOnlyShowsForPostcard() {
+    @Test func youAndModelsPanesOnlyShowForPostcard() {
         #expect(SettingsPane.panes(for: .v2) == SettingsPane.allCases)
-        #expect(SettingsPane.panes(for: .v1) == SettingsPane.allCases.filter { $0 != .storyModel })
+        #expect(SettingsPane.panes(for: .v1) == SettingsPane.allCases.filter { $0 != .you && $0 != .models })
     }
 }

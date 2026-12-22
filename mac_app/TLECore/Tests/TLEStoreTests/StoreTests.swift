@@ -67,7 +67,8 @@ func seededStore() throws -> (LibraryStore, LibraryQueries, URL) {
         }
         #expect(Set(tables) == [
             "folders", "places", "media", "settings", "visual_index", "media_frames", "frame_tags",
-            "media_tags", "camera_offsets", "imported_routes", "media_fts"
+            "media_tags", "camera_offsets", "imported_routes", "media_fts",
+            "subjects", "subject_media", "media_regions", "region_scans"
         ])
         let placeCols = try store.pool.read { try String.fetchAll($0, sql: "SELECT name FROM pragma_table_info('places')") }
         #expect(placeCols.contains("country"))

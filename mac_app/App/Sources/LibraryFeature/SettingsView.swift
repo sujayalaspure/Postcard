@@ -15,7 +15,7 @@ public struct SettingsView: View {
         let pane = selection.flatMap { panes.contains($0) ? $0 : nil } ?? .map
         NavigationSplitView(columnVisibility: .constant(.all)) {
             List(panes, selection: $selection) { pane in
-                Label(pane.title, systemImage: pane.symbol)
+                Label(title(pane), systemImage: pane.symbol)
             }
             .safeAreaInset(edge: .top) {
                 Picker("Interface", selection: $model.settings.uiVersion) {
@@ -31,18 +31,26 @@ public struct SettingsView: View {
             .toolbar(removing: .sidebarToggle)
         } detail: {
             detail(pane)
-                .navigationTitle(pane.title)
+                .navigationTitle(title(pane))
         }
         .frame(width: 720, height: 500)
         .onChange(of: model.settings.uiVersion) { _, _ in selection = pane }
+        .task { await model.refreshSubjects() }
+    }
+
+    /// "You (Sujay)" once the user has entered a name.
+    private func title(_ pane: SettingsPane) -> String {
+        guard pane == .you, let name = model.subjects.first(where: { $0.kind == .me })?.name, !name.isEmpty else { return pane.title }
+        return "You (\(name))"
     }
 
     @ViewBuilder private func detail(_ pane: SettingsPane) -> some View {
         switch pane {
+        case .you: SubjectsTab()
         case .map: MapTab()
         case .places: PlacesTab()
         case .search: SearchTab()
-        case .storyModel: StoryModelTab()
+        case .models: ModelsTab()
         case .scanning: ScanningTab()
         case .library: LibraryTab()
         case .agents: AgentsTab()
@@ -54,10 +62,11 @@ public struct SettingsView: View {
 private extension SettingsPane {
     var title: String {
         switch self {
+        case .you: "You"
         case .map: "Map"
         case .places: "Places"
         case .search: "Search"
-        case .storyModel: "Story Model"
+        case .models: "Models"
         case .scanning: "Scanning"
         case .library: "Library"
         case .agents: "AI Agents"
@@ -67,10 +76,11 @@ private extension SettingsPane {
 
     var symbol: String {
         switch self {
+        case .you: "person.crop.circle"
         case .map: "map"
         case .places: "mappin.and.ellipse"
         case .search: "text.magnifyingglass"
-        case .storyModel: "text.below.photo"
+        case .models: "cpu"
         case .scanning: "arrow.triangle.2.circlepath"
         case .library: "externaldrive"
         case .agents: "sparkles"
@@ -299,7 +309,7 @@ private struct SearchTab: View {
     }
 }
 
-private struct StoryModelTab: View {
+private struct ModelsTab: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         @Bindable var model = model
@@ -311,7 +321,7 @@ private struct StoryModelTab: View {
                 Text("Writes the photo descriptions. Runs on this Mac and unloads when indexing finishes. Choose 2B on Macs with 18 GB of memory or less.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Models on this Mac") { ModelStorageRows(entries: [\.vlmEntry, \.whisperEntry]) }
+            Section("Models on this Mac") { ModelStorageRows(entries: [\.vlmEntry, \.whisperEntry, \.faceEntry, \.clipEntry]) }
         }
         .formStyle(.grouped)
     }
@@ -322,6 +332,11 @@ private struct ModelStorageRows: View {
     @Environment(AppModel.self) private var model
     @State private var report: V2ModelStorageReport?
     let entries: [KeyPath<V2ModelStorageReport, V2ModelStorageEntry>]
+
+    private struct ReportKey: Hashable {
+        let variant: PostcardVLMVariant
+        let downloading: Bool
+    }
 
     var body: some View {
         Group {
@@ -334,7 +349,9 @@ private struct ModelStorageRows: View {
                 }
             }
         }
-        .task(id: model.settings.vlmVariant) { report = await model.inspectV2ModelStorage() }
+        .task(id: ReportKey(variant: model.settings.vlmVariant, downloading: model.faceModelProgress != nil)) {
+            report = await model.inspectV2ModelStorage()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .postcardLibraryDidMutate)) { _ in
             Task { report = await model.inspectV2ModelStorage() }
         }
@@ -342,9 +359,13 @@ private struct ModelStorageRows: View {
 
     private func row(_ entry: V2ModelStorageEntry) -> some View {
         LabeledContent {
-            Button("Open Folder") { openOrRevealModelDirectory(entry.directoryPath) }
-                .controlSize(.small)
-                .help(entry.directoryPath)
+            if entry.id == "face" && !entry.isInstalled {
+                FaceModelDownloadButton()
+            } else {
+                Button("Open Folder") { openOrRevealModelDirectory(entry.directoryPath) }
+                    .controlSize(.small)
+                    .help(entry.directoryPath)
+            }
         } label: {
             Text(entry.title)
             Text(entry.subtitle)

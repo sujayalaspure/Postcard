@@ -5,7 +5,7 @@ import GRDB
 /// is set to the migration number inside the same transaction.
 public enum LibrarySchema {
     /// The schema version produced by the latest migration.
-    public static let currentVersion = 5
+    public static let currentVersion = 6
 
     static func makeMigrator() -> DatabaseMigrator {
         var migrator = DatabaseMigrator()
@@ -205,6 +205,46 @@ public enum LibrarySchema {
         // width / height of the media, filled in by a background backfill (0 = unreadable).
         migrator.registerMigration("v5") { db in
             try db.execute(sql: "ALTER TABLE media ADD COLUMN aspect REAL; PRAGMA user_version = 5;")
+        }
+
+        // v6: the user ("me") and the things they own, with the photos each one appears in.
+        migrator.registerMigration("v6") { db in
+            try db.execute(sql: """
+                CREATE TABLE subjects (
+                  id    INTEGER PRIMARY KEY,
+                  kind  TEXT NOT NULL,
+                  name  TEXT NOT NULL
+                );
+                INSERT INTO subjects (kind, name) VALUES ('me', '');
+
+                CREATE TABLE region_scans (
+                  media_id  INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+                  kind      TEXT NOT NULL,
+                  size      INTEGER NOT NULL,
+                  mtime     REAL NOT NULL,
+                  PRIMARY KEY (media_id, kind)
+                ) WITHOUT ROWID;
+
+                CREATE TABLE media_regions (
+                  id         INTEGER PRIMARY KEY,
+                  media_id   INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+                  kind       TEXT NOT NULL,
+                  embedding  BLOB NOT NULL
+                );
+                CREATE INDEX media_regions_media ON media_regions(media_id, kind);
+
+                CREATE TABLE subject_media (
+                  subject_id  INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+                  media_id    INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+                  state       TEXT NOT NULL,
+                  score       REAL NOT NULL,
+                  embedding   BLOB NOT NULL,
+                  PRIMARY KEY (subject_id, media_id)
+                );
+                CREATE INDEX subject_media_media ON subject_media(media_id);
+
+                PRAGMA user_version = 6;
+                """)
         }
         return migrator
     }

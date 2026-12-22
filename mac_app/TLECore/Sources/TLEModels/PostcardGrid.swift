@@ -41,6 +41,8 @@ public struct MediaGridFilter: Codable, Sendable, Hashable {
     public var gpsFilter: GPSLocationFilter
     public var placeID: Int64?
     public var query: String?
+    /// Only media every one of these subjects appears in (see `Subject`).
+    public var subjectIDs: Set<Int64>
 
     public init(
         years: Set<Int> = [],
@@ -49,7 +51,8 @@ public struct MediaGridFilter: Codable, Sendable, Hashable {
         includeHidden: Bool = false,
         gpsFilter: GPSLocationFilter = .all,
         placeID: Int64? = nil,
-        query: String? = nil
+        query: String? = nil,
+        subjectIDs: Set<Int64> = []
     ) {
         self.years = years
         self.months = months
@@ -58,6 +61,7 @@ public struct MediaGridFilter: Codable, Sendable, Hashable {
         self.gpsFilter = gpsFilter
         self.placeID = placeID
         self.query = query
+        self.subjectIDs = subjectIDs
     }
 }
 

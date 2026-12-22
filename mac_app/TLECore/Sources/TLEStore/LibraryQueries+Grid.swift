@@ -55,6 +55,11 @@ enum MediaGridQuery {
             args.append(placeID)
         }
 
+        for id in filter.subjectIDs.sorted() {
+            clauses.append("m.id IN (SELECT media_id FROM subject_media WHERE subject_id = ? AND state IN (\(SubjectMediaState.foundSQL)))")
+            args.append(id)
+        }
+
         if !filter.years.isEmpty {
             let yearStrings = filter.years.sorted().map { String(format: "%04d", $0) }
             let marks = Array(repeating: "?", count: yearStrings.count).joined(separator: ",")
@@ -208,6 +213,7 @@ enum MediaGridQuery {
             || filter.kind != .all
             || filter.gpsFilter != .all
             || filter.placeID != nil
+            || !filter.subjectIDs.isEmpty
             || !filter.years.isEmpty
             || !filter.months.isEmpty
         guard hasSQLFilter else { return nil }

@@ -1,7 +1,7 @@
 # Travel Location Extractor: database schema
 
 File: `~/Library/Application Support/Postcard/library.sqlite` (SQLite, WAL mode).
-Schema version: `PRAGMA user_version` (currently **4**). It changes only through numbered migrations.
+Schema version: `PRAGMA user_version` (currently **6**). It changes only through numbered migrations.
 Open it read-only; the app is the only writer. Column names are plain snake_case.
 
 Conventions:
@@ -196,6 +196,25 @@ FTS5 full-text index synced per `media` item across VLM story, transcript, OCR, 
 | tags_text | TEXT | space-separated non-hidden tags |
 | place_name | TEXT | associated `places.name` |
 | folder_path | TEXT | parent directory path of `media.path` |
+
+## Tables `subjects`, `subject_media`
+
+The user and the things they own (their bike, car, helmet), and the photos each appears in.
+`subjects`: `id`, `kind` (`me` or `thing`), `name`. There is exactly one `me` row.
+
+`subject_media`, primary key `(subject_id, media_id)`:
+
+| column | type | meaning |
+| --- | --- | --- |
+| subject_id, media_id | INTEGER | FKs, deleted with either side |
+| state | TEXT | `example` (tagged by the user), `match` (found automatically), `confirmed`, `suggested` (not reviewed yet), `rejected` (user said no) |
+| score | REAL | similarity to the closest example, 0-1 |
+| embedding | BLOB | the matched face or object. Not useful from SQL |
+
+The subject is in the photo when `state IN ('example', 'match', 'confirmed')`.
+
+`region_scans` and `media_regions` cache the faces (`kind = 'face'`) and object crops
+(`kind = 'object'`) of scanned photos; not interesting for queries.
 
 ## Indexes
 

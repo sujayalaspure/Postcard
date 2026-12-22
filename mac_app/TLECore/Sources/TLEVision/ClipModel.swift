@@ -120,9 +120,11 @@ public final class ClipModel: @unchecked Sendable {
     }
 
     /// Unit-length embedding of an image (center-cropped to the model's 256×256 input).
-    public func embed(image cgImage: CGImage) throws -> [Float] {
+    /// `wholeImage` squeezes it in instead, for crops whose edges matter.
+    public func embed(image cgImage: CGImage, wholeImage: Bool = false) throws -> [Float] {
+        let fit: VNImageCropAndScaleOption = wholeImage ? .scaleFill : .centerCrop
         let value = try MLFeatureValue(cgImage: cgImage, constraint: imageConstraint, options: [
-            .cropAndScale: VNImageCropAndScaleOption.centerCrop.rawValue,
+            .cropAndScale: fit.rawValue,
         ])
         let input = try MLDictionaryFeatureProvider(dictionary: [imageInputName: value])
         return try Self.vector(from: try image.prediction(from: input))
@@ -147,7 +149,7 @@ public final class ClipModel: @unchecked Sendable {
         return EmbeddingCodec.normalized(zip(plain, prompted).map { $0 + $1 })
     }
 
-    private static func vector(from output: MLFeatureProvider) throws -> [Float] {
+    static func vector(from output: MLFeatureProvider) throws -> [Float] {
         guard let name = output.featureNames.first, let array = output.featureValue(for: name)?.multiArrayValue else {
             throw ClipModelError.badOutput("no multi-array output")
         }
@@ -169,7 +171,7 @@ public final class ClipModel: @unchecked Sendable {
 
     /// Compiling an .mlpackage takes seconds, so the compiled .mlmodelc is cached in
     /// ~/Library/Caches and reused until the package changes.
-    private static func compiled(_ package: URL) throws -> URL {
+    static func compiled(_ package: URL) throws -> URL {
         let fm = FileManager.default
         let caches = try fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             .appendingPathComponent("Postcard/Models", isDirectory: true)

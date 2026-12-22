@@ -18,6 +18,7 @@ public struct LibraryHomeView: View {
     @State private var groupByDay = false
     @State private var includeHidden = false
     @State private var gpsFilter: GPSLocationFilter = .all
+    @State private var subjectIDs: Set<Int64> = []
     @State private var thumbnailSide: Double = 140
     @State private var showDateFilter = false
 
@@ -44,13 +45,17 @@ public struct LibraryHomeView: View {
 
     private var mediaKind: MediaKindFilter { mediaFilter.gridKindFilter }
 
+    private var filterableSubjects: [Subject] { model.subjects.filter { $0.foundCount > 0 } }
+
     private var activeFilter: MediaGridFilter {
         model.makeMediaGridFilter(
             kind: mediaKind,
             includeHidden: includeHidden,
             gpsFilter: gpsFilter,
             placeID: nil,
-            query: debouncedQuery.isEmpty ? nil : debouncedQuery
+            query: debouncedQuery.isEmpty ? nil : debouncedQuery,
+            // A thing deleted or emptied in Settings has no button, so it must not keep filtering.
+            subjectIDs: subjectIDs.intersection(filterableSubjects.map(\.id))
         )
     }
 
@@ -100,6 +105,7 @@ public struct LibraryHomeView: View {
             }
         }
         .task { model.startAspectBackfillIfNeeded() }
+        .task { await model.refreshSubjects() }
         .task(id: metadataKey) {
             if debouncedQuery.isEmpty {
                 let next = await model.loadGridMetadata(filter: activeFilter, sort: sort.mediaGridSort)
@@ -176,6 +182,19 @@ public struct LibraryHomeView: View {
                         .buttonStyle(.plain)
                         .disabled(sort == .bestMatch)
                         .help("Group items into day sections")
+
+                        ForEach(filterableSubjects) { subject in
+                            let active = subjectIDs.contains(subject.id)
+                            Button {
+                                if active { subjectIDs.remove(subject.id) } else { subjectIDs.insert(subject.id) }
+                            } label: {
+                                PostcardGlassLabel(title: subject.displayName,
+                                                   systemImage: subject.kind == .me ? "person.crop.circle" : "tag", active: active)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(active ? .isSelected : [])
+                            .help(subject.kind == .me ? "Show only photos of you" : "Show only photos with \(subject.displayName)")
+                        }
 
                         Button { includeHidden.toggle() } label: {
                             PostcardGlassLabel(title: "Hidden", systemImage: includeHidden ? "eye" : "eye.slash", active: includeHidden)
@@ -312,7 +331,7 @@ public struct LibraryHomeView: View {
     }
 
     private var hasSecondaryFilters: Bool {
-        model.filter.isActive || mediaKind != .all || gpsFilter != .all || includeHidden
+        model.filter.isActive || mediaKind != .all || gpsFilter != .all || includeHidden || !activeFilter.subjectIDs.isEmpty
     }
 
     // MARK: - Grid Body
@@ -390,6 +409,7 @@ public struct LibraryHomeView: View {
                         model.filter = PlaceFilter()
                         gpsFilter = .all
                         includeHidden = false
+                        subjectIDs = []
                     }
                     .buttonStyle(.bordered)
                 }

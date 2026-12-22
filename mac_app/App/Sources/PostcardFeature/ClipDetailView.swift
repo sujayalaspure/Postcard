@@ -317,6 +317,10 @@ public struct ClipDetailView: View {
                 fileDetailsCard(detail)
                 locationCard(detail)
                 quickActionsCard(detail)
+                if detail.kind == .photo {
+                    // A new identity per photo, so one photo's tags never show on the next.
+                    inspectorCard { PhotoSubjectsSection(mediaID: detail.id, isOffline: isOffline).id(detail.id) }
+                }
                 storyAndTranscriptCard(detail)
                 tagsCard(detail)
             }
@@ -1253,7 +1257,7 @@ private struct DetailLocationMiniMap: NSViewRepresentable {
 
 // MARK: - Tag Flow Layout
 
-private struct TagFlowLayout: Layout {
+struct TagFlowLayout: Layout {
     var spacing: CGFloat = 6
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
