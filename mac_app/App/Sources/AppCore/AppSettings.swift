@@ -8,9 +8,22 @@ public enum UIVersion: String, Codable, Sendable, CaseIterable, Identifiable {
     public var id: String { rawValue }
     public var label: String {
         switch self {
-        case .v1: "V1 (Classic Map)"
-        case .v2: "V2 (Postcard)"
+        case .v1: "Classic"
+        case .v2: "Postcard"
         }
+    }
+}
+
+/// Sidebar entries of the Settings window.
+public enum SettingsPane: Sendable, CaseIterable, Identifiable {
+    case map, places, search, storyModel, scanning, library, agents, about
+
+    public var id: Self { self }  // List selection matches rows by id
+
+    /// Panes with at least one option the given interface uses.
+    public static func panes(for version: UIVersion) -> [SettingsPane] {
+        // Only the Postcard pipeline writes stories and transcribes speech.
+        allCases.filter { $0 != .storyModel || version == .v2 }
     }
 }
 

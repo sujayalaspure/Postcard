@@ -153,7 +153,7 @@ struct ContentView: View {
         .sheet(isPresented: $model.showAbout) {
             AboutView(onShowFAQ: { model.showAbout = false; model.showFAQ = true },
                       onDone: { model.showAbout = false })
-                .frame(width: 380)
+                .frame(width: 500)
         }
         .sheet(isPresented: $model.showFAQ) {
             FAQView(onDone: { model.showFAQ = false })

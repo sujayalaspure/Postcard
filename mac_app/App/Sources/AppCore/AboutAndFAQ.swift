@@ -34,54 +34,81 @@ public struct AboutView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 10) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable().frame(width: 80, height: 80)
-            Text("Postcard").font(.title2.weight(.semibold))
-            Text("Version \(Credits.version)").font(.caption).foregroundStyle(.secondary)
-            Text("Your year of travel on a map, from your own photos and videos. Everything stays on this Mac.")
-                .font(.callout).foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 24)
-            Divider().padding(.vertical, 4)
-            Text("Built by").font(.caption).foregroundStyle(.secondary)
-            Text(Credits.author).font(.headline)
-            Link(destination: Credits.instagram) {
-                Label("\(Credits.instagramHandle) on Instagram", systemImage: "camera")
-            }
-            Divider().padding(.vertical, 4)
-            VStack(spacing: 6) {
-                Text("Enjoying the app?").font(.caption).foregroundStyle(.secondary)
-                if let qr = Credits.buyMeACoffeeQR {
-                    Image(nsImage: qr)
-                        .resizable().interpolation(.high)
-                        .frame(width: 120, height: 120)
-                        .padding(6)
-                        .background(.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .help("Scan with your phone to buy me a coffee")
+        VStack(spacing: 0) {
+            HStack(spacing: 16) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable().frame(width: 72, height: 72)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("Postcard").font(.title.weight(.semibold))
+                        Text("Version \(Credits.version)").font(.callout).foregroundStyle(.secondary)
+                    }
+                    Text("Your year of travel on a map, from your own photos and videos.")
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Link(destination: Credits.buyMeACoffee) {
-                    Label("Buy me a coffee", systemImage: "cup.and.saucer.fill")
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 20)
+
+            Form {
+                Section {
+                    LabeledContent("Built by \(Credits.author)") {
+                        Link("\(Credits.instagramHandle) on Instagram", destination: Credits.instagram)
+                    }
+                    LabeledContent {
+                        Button("Read FAQ", action: onShowFAQ)
+                    } label: {
+                        Text("Privacy & Safety")
+                        Text("Your photos and videos stay on this Mac.")
+                    }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Color(red: 1, green: 0.87, blue: 0))
-                .foregroundStyle(.black)
+                Section {
+                    HStack(spacing: 16) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Enjoying the app?").font(.headline)
+                            Text("Scan the code with your phone, or open the page here.")
+                                .font(.callout).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Link(destination: Credits.buyMeACoffee) {
+                                // Own fill: a prominent button turns grey in inactive windows, hiding the black text.
+                                Label("Buy me a coffee", systemImage: "cup.and.saucer.fill")
+                                    .foregroundStyle(.black)
+                                    .padding(.horizontal, 12).padding(.vertical, 5)
+                                    .background(Color(red: 1, green: 0.87, blue: 0), in: RoundedRectangle(cornerRadius: 6))
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.top, 6)
+                        }
+                        Spacer(minLength: 0)
+                        if let qr = Credits.buyMeACoffeeQR {
+                            Image(nsImage: qr)
+                                .resizable().interpolation(.high)
+                                .frame(width: 112, height: 112)
+                                .padding(6)
+                                .background(.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .accessibilityLabel("QR code for the Buy me a coffee page")
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
             }
-            Divider().padding(.vertical, 4)
-            Button(action: onShowFAQ) {
-                Label("Privacy & Safety FAQ", systemImage: "lock.shield")
-            }
-            .buttonStyle(.link)
-            Text(Credits.copyright).font(.caption2).foregroundStyle(.tertiary).padding(.top, 4)
+            .formStyle(.grouped)
+            .scrollDisabled(true)
+            .fixedSize(horizontal: false, vertical: true)
+
+            Text(Credits.copyright).font(.caption).foregroundStyle(.secondary)
             if let onDone {
                 Button("Done", action: onDone)
                     .keyboardShortcut(.defaultAction)
-                    .padding(.top, 6)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.horizontal, 20)
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(20)
+        .padding(.bottom, 20)
     }
 }
 
@@ -183,7 +210,7 @@ enum FAQ {
         FAQItem(section: "Internet & offline", question: "Does the app work fully offline?",
                 answer: "Almost everything works offline: scanning folders, reading GPS and dates, places, trips, the gallery, video playback, the year recap poster, search inside photos and videos, and indexing. Only the map background and looking up new place names need the internet."),
         FAQItem(section: "Internet & offline", question: "Why does it use the internet at all?",
-                answer: "Three things, all through Apple:\n• Map tiles. The map is Apple Maps (MapKit), which downloads map images for the area you're looking at.\n• Place names. To show \"Hampi\" instead of coordinates, the app asks Apple's geocoder for the name of each place. You can turn this off in Settings → General → Look up place names.\n• Dictation on older macOS. On macOS 14–15 the note dictation (mic button) can use Apple's speech servers. On macOS 26 and later it runs on this Mac after a one-time model download.\nThe app itself never contacts any other server."),
+                answer: "Three things, all through Apple:\n• Map tiles. The map is Apple Maps (MapKit), which downloads map images for the area you're looking at.\n• Place names. To show \"Hampi\" instead of coordinates, the app asks Apple's geocoder for the name of each place. You can turn this off in Settings → Places → Look up place names.\n• Dictation on older macOS. On macOS 14–15 the note dictation (mic button) can use Apple's speech servers. On macOS 26 and later it runs on this Mac after a one-time model download.\nThe app itself never contacts any other server."),
         FAQItem(section: "Internet & offline", question: "What exactly is sent when place names are looked up?",
                 answer: "Only one coordinate per place (the centre of a cluster of photos), sent to Apple's geocoding service, which replies with a name. No photos, file names, dates or other details are sent. Each place is looked up once and the name is saved, so it's not repeated. Turn \"Look up place names\" off to send nothing; you can still name places yourself."),
         FAQItem(section: "Internet & offline", question: "What does Apple see when the map loads?",

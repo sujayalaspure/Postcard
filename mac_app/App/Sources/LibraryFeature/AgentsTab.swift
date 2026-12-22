@@ -69,7 +69,6 @@ struct AgentsTab: View {
             }
         }
         .formStyle(.grouped)
-        .fixedSize(horizontal: false, vertical: true)
         // The snippets change with the switch, so an earlier "Copied" no longer applies.
         .onChange(of: model.mcpAllowWrites) { _, _ in copied = nil }
     }

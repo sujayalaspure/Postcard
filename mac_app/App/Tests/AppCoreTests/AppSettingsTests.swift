@@ -21,7 +21,12 @@ import Testing
         let data = try JSONEncoder().encode(settings)
         let decoded = try JSONDecoder().decode(AppSettings.self, from: data)
         #expect(decoded.uiVersion == .v2)
-        #expect(UIVersion.v1.label == "V1 (Classic Map)")
-        #expect(UIVersion.v2.label == "V2 (Postcard)")
+        #expect(UIVersion.v1.label == "Classic")
+        #expect(UIVersion.v2.label == "Postcard")
+    }
+
+    @Test func storyModelPaneOnlyShowsForPostcard() {
+        #expect(SettingsPane.panes(for: .v2) == SettingsPane.allCases)
+        #expect(SettingsPane.panes(for: .v1) == SettingsPane.allCases.filter { $0 != .storyModel })
     }
 }
