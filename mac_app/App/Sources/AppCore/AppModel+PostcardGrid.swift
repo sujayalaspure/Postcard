@@ -307,7 +307,7 @@ extension AppModel {
         return offsets
     }
 
-    /// Loads total match count and year jump offsets together in a single background read.
+    /// Loads total match count and year jump offsets together in a single SQL scan off the main actor.
     public func loadGridMetadata(
         filter: MediaGridFilter,
         sort: MediaGridSort = .newestFirst
@@ -315,25 +315,13 @@ extension AppModel {
         guard let store else { return .empty }
         let start = ContinuousClock.now
         let metadata = await Task.detached(priority: .userInitiated) {
-            let total: Int
             do {
-                total = try store.countMedia(filter: filter)
+                let result = try store.gridMetadata(filter: filter, sort: sort)
+                return PostcardGridMetadata(totalCount: result.totalCount, yearOffsets: result.yearOffsets)
             } catch {
-                PerfLog.event("GRID", "countMedia(summary) failed: \(error.localizedDescription)", warn: true)
-                total = 0
+                PerfLog.event("GRID", "gridMetadata failed: \(error.localizedDescription)", warn: true)
+                return PostcardGridMetadata.empty
             }
-            let offsets: [YearOffset]
-            if total > 0 {
-                do {
-                    offsets = try store.yearOffsets(filter: filter, sort: sort)
-                } catch {
-                    PerfLog.event("GRID", "yearOffsets(summary) failed: \(error.localizedDescription)", warn: true)
-                    offsets = []
-                }
-            } else {
-                offsets = []
-            }
-            return PostcardGridMetadata(totalCount: total, yearOffsets: offsets)
         }.value
         PerfLog.recordIfSlow(
             "AppModel.loadGridMetadata",
@@ -403,9 +391,35 @@ extension AppModel {
 
         let hitIDs = hits.map(\.mediaID)
         let loaded = await loadMediaRows(ids: hitIDs)
-        // Hide results whose drive isn't connected.
+        // Hide results whose drive isn't connected (checked concurrently so external drives don't stall).
         var rows = await Task.detached(priority: .userInitiated) {
-            loaded.filter { FileManager.default.fileExists(atPath: $0.path) }
+            let count = loaded.count
+            guard count > 0 else { return [MediaGridRow]() }
+            let existsPtr = UnsafeMutablePointer<Bool>.allocate(capacity: count)
+            existsPtr.initialize(repeating: false, count: count)
+            defer { existsPtr.deallocate() }
+            let workers = max(1, min(8, count))
+            let chunk = (count + workers - 1) / workers
+            final class Box: @unchecked Sendable {
+                let ptr: UnsafeMutablePointer<Bool>
+                init(_ ptr: UnsafeMutablePointer<Bool>) { self.ptr = ptr }
+            }
+            let box = Box(existsPtr)
+            DispatchQueue.concurrentPerform(iterations: workers) { w in
+                let start = w * chunk
+                let end = min(count, start + chunk)
+                guard start < end else { return }
+                let fm = FileManager.default
+                for i in start..<end {
+                    box.ptr[i] = fm.fileExists(atPath: loaded[i].path)
+                }
+            }
+            var kept: [MediaGridRow] = []
+            kept.reserveCapacity(count)
+            for i in 0..<count where existsPtr[i] {
+                kept.append(loaded[i])
+            }
+            return kept
         }.value
         switch sort {
         case .bestMatch:

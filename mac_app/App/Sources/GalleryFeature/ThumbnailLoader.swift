@@ -39,12 +39,14 @@ public final class ThumbnailLoader: @unchecked Sendable {
     public static let shared = ThumbnailLoader()
 
     private let memory = NSCache<NSString, NSImage>()
-    private let limiter = GenerationLimiter(limit: 3)
+    private let limiter = GenerationLimiter(limit: max(4, min(8, ProcessInfo.processInfo.activeProcessorCount)))
+    private let inFlightLock = NSLock()
+    private var inFlight: [String: Task<LoadedThumbnail?, Never>] = [:]
     private let directory: URL?
 
     private init() {
-        memory.countLimit = 2_500
-        memory.totalCostLimit = 256 * 1_024 * 1_024
+        memory.countLimit = 4_000
+        memory.totalCostLimit = 384 * 1_024 * 1_024
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
         let dir = base?.appendingPathComponent("Postcard/Thumbnails", isDirectory: true)
         if let dir { try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
@@ -53,12 +55,26 @@ public final class ThumbnailLoader: @unchecked Sendable {
 
     private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
 
+    static func memoryKeyString(path: String, size: Int64, pixels: Int) -> String {
+        "\(pixels)|\(size)|\(path)"
+    }
+
     static func memoryKey(path: String, size: Int64, pixels: Int) -> NSString {
-        "\(pixels)|\(size)|\(path)" as NSString
+        memoryKeyString(path: path, size: size, pixels: pixels) as NSString
     }
 
     static func key(path: String, size: Int64, pixels: Int) -> String {
-        let digest = SHA256.hash(data: Data("\(path)|\(size)|\(pixels)".utf8))
+        var hasher = SHA256()
+        var s = path
+        s.withUTF8 { hasher.update(bufferPointer: UnsafeRawBufferPointer($0)) }
+        let sep: [UInt8] = [0x7C] // "|"
+        hasher.update(data: sep)
+        var sizeStr = String(size)
+        sizeStr.withUTF8 { hasher.update(bufferPointer: UnsafeRawBufferPointer($0)) }
+        hasher.update(data: sep)
+        var pxStr = String(pixels)
+        pxStr.withUTF8 { hasher.update(bufferPointer: UnsafeRawBufferPointer($0)) }
+        let digest = hasher.finalize()
         var bytes = [UInt8]()
         bytes.reserveCapacity(64)
         for byte in digest {
@@ -75,31 +91,55 @@ public final class ThumbnailLoader: @unchecked Sendable {
 
     /// Returns a thumbnail of about `pixels` x `pixels` (aspect-fit), or nil when it can't be made
     /// (file missing, unsupported, or the task was cancelled).
+    /// Coalesces concurrent requests for the same key so cell + prefetch never duplicate work.
     public func thumbnail(path: String, size: Int64, pixels: Int) async -> LoadedThumbnail? {
-        let memKey = Self.memoryKey(path: path, size: size, pixels: pixels)
+        let keyString = Self.memoryKeyString(path: path, size: size, pixels: pixels)
+        let memKey = keyString as NSString
         if let hit = memory.object(forKey: memKey) { return LoadedThumbnail(image: hit) }
         if Task.isCancelled { return nil }
 
-        let diskKey = Self.key(path: path, size: size, pixels: pixels)
-        // Disk cache (cheap, so it doesn't count against the generation limit).
-        if let url = diskURL(diskKey), let image = Self.decodedImage(at: url) {
-            store(image, memKey: memKey, pixels: pixels)
-            return LoadedThumbnail(image: image)
+        let task: Task<LoadedThumbnail?, Never> = inFlightLock.withLock {
+            if let existing = inFlight[keyString] {
+                return existing
+            }
+            let created = Task.detached(priority: .userInitiated) { [self] () -> LoadedThumbnail? in
+                defer {
+                    _ = inFlightLock.withLock { inFlight.removeValue(forKey: keyString) }
+                }
+                let localMemKey = keyString as NSString
+                let diskKey = Self.key(path: path, size: size, pixels: pixels)
+                // Disk cache (cheap, so it doesn't count against the generation limit).
+                if let url = diskURL(diskKey), let image = Self.decodedImage(at: url) {
+                    store(image, memKey: localMemKey, pixels: pixels)
+                    return LoadedThumbnail(image: image)
+                }
+
+                await limiter.acquire()
+                if Task.isCancelled { await limiter.release(); return nil }
+                let start = ContinuousClock.now
+                let cgImage = await generateCGImage(path: path, pixels: pixels)
+                await limiter.release()
+                PerfLog.recordIfSlow("ThumbnailLoader.generate", since: start, slowMs: 120,
+                                     detail: "\((path as NSString).lastPathComponent) px=\(pixels)")
+                guard let cgImage else { return nil }
+                let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+                store(image, memKey: localMemKey, pixels: pixels)
+                if let url = diskURL(diskKey) {
+                    // Encode JPEG and persist off the critical path so the cell displays immediately.
+                    Task.detached(priority: .utility) {
+                        let bitmap = NSBitmapImageRep(cgImage: cgImage)
+                        if let jpeg = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.82]) {
+                            try? jpeg.write(to: url, options: .atomic)
+                        }
+                    }
+                }
+                return LoadedThumbnail(image: image)
+            }
+            inFlight[keyString] = created
+            return created
         }
 
-        await limiter.acquire()
-        if Task.isCancelled { await limiter.release(); return nil }
-        let start = ContinuousClock.now
-        let generated = await generate(path: path, pixels: pixels)
-        await limiter.release()
-        PerfLog.recordIfSlow("ThumbnailLoader.generate", since: start, slowMs: 120,
-                             detail: "\((path as NSString).lastPathComponent) px=\(pixels)")
-        guard let (image, jpeg) = generated else { return nil }
-        store(image, memKey: memKey, pixels: pixels)
-        if let url = diskURL(diskKey) {
-            Task.detached(priority: .utility) { try? jpeg.write(to: url, options: .atomic) }
-        }
-        return LoadedThumbnail(image: image)
+        return await task.value
     }
 
     private func store(_ image: NSImage, memKey: NSString, pixels: Int) {
@@ -119,7 +159,7 @@ public final class ThumbnailLoader: @unchecked Sendable {
         directory?.appendingPathComponent(key + ".jpg")
     }
 
-    private func generate(path: String, pixels: Int) async -> (NSImage, Data)? {
+    private func generateCGImage(path: String, pixels: Int) async -> CGImage? {
         let box = ThumbnailRequestBox(QLThumbnailGenerator.Request(
             fileAt: URL(fileURLWithPath: path),
             size: CGSize(width: pixels, height: pixels),
@@ -130,10 +170,6 @@ public final class ThumbnailLoader: @unchecked Sendable {
             operation: { try await QLThumbnailGenerator.shared.generateBestRepresentation(for: box.request) },
             onCancel: { QLThumbnailGenerator.shared.cancel(box.request) }
         ) else { return nil }
-        let cgImage = representation.cgImage
-        let bitmap = NSBitmapImageRep(cgImage: cgImage)
-        guard let jpeg = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.82]) else { return nil }
-        let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
-        return (image, jpeg)
+        return representation.cgImage
     }
 }

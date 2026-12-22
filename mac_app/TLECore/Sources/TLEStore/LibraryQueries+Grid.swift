@@ -128,6 +128,9 @@ enum MediaGridQuery {
         let rows = try Row.fetchCursor(db, sql: "SELECT COALESCE(m.aspect, 0) FROM media m\(whereSQL) \(orderSQL)",
                                        arguments: StatementArguments(args))
         var out: [Float] = []
+        if let hint = try? Int.fetchOne(db, sql: "SELECT COUNT(*) FROM media m\(whereSQL)", arguments: StatementArguments(args)) {
+            out.reserveCapacity(hint)
+        }
         while let row = try rows.next() { out.append(Float(row[0] as Double)) }
         return out
     }
@@ -165,6 +168,39 @@ enum MediaGridQuery {
             runningIndex += count
         }
         return offsets
+    }
+
+    /// Computes both total matching count and per-year offsets in a single grouped SQL scan.
+    static func gridMetadata(_ db: Database, filter: MediaGridFilter, sort: MediaGridSort) throws -> (totalCount: Int, yearOffsets: [YearOffset]) {
+        let (clauses, args) = whereComponents(for: filter)
+        let whereSQL = clauses.isEmpty ? "" : " WHERE " + clauses.joined(separator: " AND ")
+        let dir = sort == .newestFirst ? "DESC" : "ASC"
+        let sql = """
+            SELECT CASE WHEN m.captured_local IS NOT NULL AND length(m.captured_local) >= 4
+                        THEN CAST(substr(m.captured_local, 1, 4) AS INTEGER)
+                        ELSE 0 END AS yr,
+                   COUNT(*) AS cnt
+            FROM media m
+            \(whereSQL)
+            GROUP BY yr
+            ORDER BY yr \(dir)
+            """
+        let rows = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args))
+        var total = 0
+        var offsets: [YearOffset] = []
+        offsets.reserveCapacity(rows.count)
+        var runningIndex = 0
+        for row in rows {
+            let year: Int = row["yr"]
+            let count: Int = row["cnt"]
+            guard count > 0 else { continue }
+            total += count
+            if year > 0 {
+                offsets.append(YearOffset(year: year, firstIndex: runningIndex, count: count))
+                runningIndex += count
+            }
+        }
+        return (totalCount: total, yearOffsets: offsets)
     }
 
     static func filteredMediaIDs(_ db: Database, filter: MediaGridFilter) throws -> Set<Int64>? {
@@ -277,6 +313,15 @@ extension LibraryQueries {
         }
     }
 
+    public func gridMetadata(
+        filter: MediaGridFilter = MediaGridFilter(),
+        sort: MediaGridSort = .newestFirst
+    ) throws -> (totalCount: Int, yearOffsets: [YearOffset]) {
+        try readPool.read { db in
+            try MediaGridQuery.gridMetadata(db, filter: filter, sort: sort)
+        }
+    }
+
     public func searchMediaFTS(
         query: String,
         filter: MediaGridFilter = MediaGridFilter(),
@@ -327,6 +372,15 @@ extension LibraryStore {
     ) throws -> [YearOffset] {
         try pool.read { db in
             try MediaGridQuery.yearOffsets(db, filter: filter, sort: sort)
+        }
+    }
+
+    public func gridMetadata(
+        filter: MediaGridFilter = MediaGridFilter(),
+        sort: MediaGridSort = .newestFirst
+    ) throws -> (totalCount: Int, yearOffsets: [YearOffset]) {
+        try pool.read { db in
+            try MediaGridQuery.gridMetadata(db, filter: filter, sort: sort)
         }
     }
 

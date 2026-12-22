@@ -33,15 +33,22 @@ public enum EmbeddingCodec {
     /// Unpacks `count` float16 values starting at value index `offset` of `data` into `out`.
     static func decode(_ data: Data, into out: inout [Float], offset: Int, count: Int) {
         guard count > 0, offset >= 0, (offset + count) * 2 <= data.count, count <= out.count else { return }
+        out.withUnsafeMutableBufferPointer { dst in
+            guard let dstPtr = dst.baseAddress else { return }
+            decode(data, into: dstPtr, offset: offset, count: count)
+        }
+    }
+
+    /// Unpacks `count` float16 values starting at value index `offset` of `data` directly into `dst`.
+    static func decode(_ data: Data, into dst: UnsafeMutablePointer<Float>, offset: Int, count: Int) {
+        guard count > 0, offset >= 0, (offset + count) * 2 <= data.count else { return }
         data.withUnsafeBytes { src in
-            out.withUnsafeMutableBufferPointer { dst in
-                guard let srcPtr = src.baseAddress, let dstPtr = dst.baseAddress else { return }
-                var s = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: srcPtr + offset * 2), height: 1,
-                                      width: vImagePixelCount(count), rowBytes: count * 2)
-                var d = vImage_Buffer(data: dstPtr, height: 1,
-                                      width: vImagePixelCount(count), rowBytes: count * 4)
-                vImageConvert_Planar16FtoPlanarF(&s, &d, 0)
-            }
+            guard let srcPtr = src.baseAddress else { return }
+            var s = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: srcPtr + offset * 2), height: 1,
+                                  width: vImagePixelCount(count), rowBytes: count * 2)
+            var d = vImage_Buffer(data: dst, height: 1,
+                                  width: vImagePixelCount(count), rowBytes: count * 4)
+            vImageConvert_Planar16FtoPlanarF(&s, &d, 0)
         }
     }
 

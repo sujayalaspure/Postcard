@@ -322,13 +322,13 @@ extension AppModel {
             let sql = """
                 SELECT m.id, m.path, m.kind, m.size, m.mtime, m.captured_local, m.duration_sec,
                        m.gps_source, m.location_overridden, m.is_favorite, m.is_hidden,
-                       m.place_id, p.name AS place_name
+                       m.place_id, p.name AS place_name, m.aspect
                 FROM media m
                 LEFT JOIN places p ON p.id = m.place_id
                 WHERE m.id IN (\(idList))
                 """
             guard let sqlResult = try? queries.readOnlySQL(sql, limit: slice.count) else { continue }
-            for row in sqlResult.rows where row.count >= 13 {
+            for row in sqlResult.rows where row.count >= 14 {
                 guard let idStr = row[0], let id = Int64(idStr),
                       let path = row[1],
                       let kindStr = row[2] else { continue }
@@ -342,6 +342,7 @@ extension AppModel {
                 let isHidden = (row[10].flatMap(Int64.init) ?? 0) != 0
                 let placeID = row[11].flatMap(Int64.init)
                 let placeName = row[12]
+                let aspect = row[13].flatMap(Double.init)
 
                 result[id] = MediaGridRow(
                     id: id,
@@ -356,7 +357,8 @@ extension AppModel {
                     isFavorite: isFavorite,
                     isHidden: isHidden,
                     placeID: placeID,
-                    placeName: placeName
+                    placeName: placeName,
+                    aspect: aspect
                 )
             }
         }

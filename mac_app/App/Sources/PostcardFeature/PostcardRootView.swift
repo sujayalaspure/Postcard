@@ -87,7 +87,7 @@ public struct PostcardRootView: View {
     @State private var searchQuery = ""
     @State private var searchHints: [String] = []
     @State private var searchHintIndex = 0
-    /// `searchQuery` after 300 ms of no typing; clearing applies immediately.
+    /// `searchQuery` after 120 ms of no typing; clearing applies immediately.
     @State private var committedQuery = ""
     @State private var detailRoute: PostcardDetailRoute?
     @State private var showDrivesPopover = false
@@ -116,7 +116,7 @@ public struct PostcardRootView: View {
         }
         .task(id: searchQuery) {
             if !searchQuery.isEmpty {
-                try? await Task.sleep(for: .milliseconds(300))
+                try? await Task.sleep(for: .milliseconds(120))
                 guard !Task.isCancelled else { return }
             }
             committedQuery = searchQuery

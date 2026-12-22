@@ -205,6 +205,7 @@ extension PostcardCollectionView {
         private var pages: [Int: [MediaGridRow]] = [:]
         private var pageAccessOrder: [Int] = []
         private var inFlightPages: Set<Int> = []
+        private var mediaIDToIndexPath: [Int64: IndexPath] = [:]
         private nonisolated(unsafe) var pageTasks: [Int: Task<Void, Never>] = [:]
 
         // Grouped-by-day state (loaded incrementally from offset 0)
@@ -434,18 +435,20 @@ extension PostcardCollectionView {
         }
 
         private func aspect(section: Int, item: Int) -> CGFloat {
-            let global: Int
-            let rowAspect: Double?
             if parent.groupByDay {
                 guard daySections.indices.contains(section), daySections[section].rows.indices.contains(item) else { return 0 }
-                global = daySections[section].startGlobalIndex + item
-                rowAspect = daySections[section].rows[item].aspect
+                let global = daySections[section].startGlobalIndex + item
+                if globalAspects.indices.contains(global), globalAspects[global] > 0 { return CGFloat(globalAspects[global]) }
+                return CGFloat(daySections[section].rows[item].aspect ?? 0)
             } else {
-                global = item
-                rowAspect = row(at: IndexPath(item: item, section: 0))?.aspect
+                if globalAspects.indices.contains(item), globalAspects[item] > 0 { return CGFloat(globalAspects[item]) }
+                let pageIdx = item / pageSize
+                let rowIdx = item % pageSize
+                if let page = pages[pageIdx], page.indices.contains(rowIdx) {
+                    return CGFloat(page[rowIdx].aspect ?? 0)
+                }
+                return 0
             }
-            if globalAspects.indices.contains(global), globalAspects[global] > 0 { return CGFloat(globalAspects[global]) }
-            return CGFloat(rowAspect ?? 0)
         }
 
         /// Refetches every aspect ratio in grid order (one light query), then re-lays out in place.
@@ -473,24 +476,18 @@ extension PostcardCollectionView {
 
         // MARK: - Reset & Reload
 
-        /// Dims the grid, swaps the data while it is dim, then fades back in once the first page and
-        /// the aspect ratios are ready, so switching filters doesn't flash blank or reflowing cells.
+        /// Cross-fades filter/sort switches while immediately resetting and starting the new load
+        /// (no dead 100ms stall before hitting SQLite).
         private func resetAndReloadGrid(fade: Bool = false) {
             guard fade, let scrollView, scrollView.alphaValue > 0 || revealWaiting > 0 else {
                 performReset()
                 return
             }
-            generation += 1  // cancels in-flight loads for the old query right away
-            revealWaiting = 99
             NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.1
-                scrollView.animator().alphaValue = 0.15
+                ctx.duration = 0.08
+                scrollView.animator().alphaValue = 0.2
             }
-            let gen = generation
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-                guard let self, self.generation == gen else { return }
-                self.performReset()
-            }
+            performReset()
         }
 
         private var revealWaiting = 0
@@ -529,25 +526,24 @@ extension PostcardCollectionView {
             for (_, task) in pageTasks { task.cancel() }
             pageTasks.removeAll()
             inFlightPages.removeAll()
-            pages.removeAll()
-            pageAccessOrder.removeAll()
+            pages.removeAll(keepingCapacity: true)
+            pageAccessOrder.removeAll(keepingCapacity: true)
+            mediaIDToIndexPath.removeAll(keepingCapacity: true)
             groupedTailTask?.cancel()
             groupedTailTask = nil
             isLoadingGroupedTail = false
-            groupedRows.removeAll()
-            daySections.removeAll()
+            groupedRows.removeAll(keepingCapacity: true)
+            daySections.removeAll(keepingCapacity: true)
             jumpTask?.cancel()
             jumpTask = nil
             for (_, task) in prefetchTasks { task.cancel() }
-            prefetchTasks.removeAll()
+            prefetchTasks.removeAll(keepingCapacity: true)
 
             flatTotalCount = parent.totalCount
             beginReveal(waiting: parent.preloadedRows == nil && parent.totalCount > 0 ? 2 : 0)
 
             flowLayout?.headerHeight = parent.groupByDay ? 32 : 0
             globalAspects = parent.preloadedRows?.map { Float($0.aspect ?? 0) } ?? []
-            reloadGrid()
-            if parent.preloadedRows == nil { reloadAspects(relayout: false) }
             scrollView?.contentView.scroll(to: .zero)
 
             if let preloaded = parent.preloadedRows {
@@ -558,21 +554,29 @@ extension PostcardCollectionView {
                 } else {
                     for start in stride(from: 0, to: preloaded.count, by: pageSize) {
                         let pageIdx = start / pageSize
-                        pages[pageIdx] = Array(preloaded[start..<min(start + pageSize, preloaded.count)])
+                        let slice = Array(preloaded[start..<min(start + pageSize, preloaded.count)])
+                        pages[pageIdx] = slice
+                        for (localIdx, r) in slice.enumerated() {
+                            mediaIDToIndexPath[r.id] = IndexPath(item: start + localIdx, section: 0)
+                        }
                         touchPageAccess(pageIdx)
                     }
                 }
                 reloadGrid()
                 if !preloaded.isEmpty {
                     checkAvailability(for: preloaded)
-                    refreshQuickLookItems()
+                    if quickLookBridge.isPanelVisible { refreshQuickLookItems() }
                     syncCollectionViewSelectionToParent()
                     updateActiveYear(forGlobalIndex: 0)
                 } else {
-                    quickLookBridge.updateItems([], isOnline: { _ in false })
+                    if quickLookBridge.isPanelVisible {
+                        quickLookBridge.updateItems([], isOnline: { _ in false })
+                    }
                     updateActiveYear(forGlobalIndex: nil)
                 }
             } else if parent.totalCount > 0 {
+                reloadGrid()
+                if parent.preloadedRows == nil { reloadAspects(relayout: false) }
                 if parent.groupByDay {
                     loadNextGroupedPage()
                 } else {
@@ -582,7 +586,10 @@ extension PostcardCollectionView {
                     }
                 }
             } else {
-                quickLookBridge.updateItems([], isOnline: { _ in false })
+                reloadGrid()
+                if quickLookBridge.isPanelVisible {
+                    quickLookBridge.updateItems([], isOnline: { _ in false })
+                }
                 updateActiveYear(forGlobalIndex: nil)
             }
 
@@ -646,7 +653,11 @@ extension PostcardCollectionView {
                     if pageAccessOrder.allSatisfy({ visiblePages.contains($0) }) { break }
                     continue
                 }
-                pages.removeValue(forKey: oldest)
+                if let evicted = pages.removeValue(forKey: oldest) {
+                    for r in evicted {
+                        mediaIDToIndexPath.removeValue(forKey: r.id)
+                    }
+                }
             }
         }
 
@@ -674,11 +685,15 @@ extension PostcardCollectionView {
                 self.inFlightPages.remove(pageIndex)
                 self.pageTasks.removeValue(forKey: pageIndex)
                 self.pages[pageIndex] = rows
+                let baseIdx = pageIndex * self.pageSize
+                for (localIdx, r) in rows.enumerated() {
+                    self.mediaIDToIndexPath[r.id] = IndexPath(item: baseIdx + localIdx, section: 0)
+                }
                 self.touchPageAccess(pageIndex)
                 self.evictDistantPagesIfNeeded()
                 self.checkAvailability(for: rows)
                 self.applyLoadedPageToVisibleCells(pageIndex: pageIndex)
-                self.refreshQuickLookItems()
+                if self.quickLookBridge.isPanelVisible { self.refreshQuickLookItems() }
                 if pageIndex == 0 { self.completeReveal() }
             }
         }
@@ -756,7 +771,7 @@ extension PostcardCollectionView {
                     self.scrollToMediaIDIfLoaded(targetID)
                 }
                 self.checkAvailability(for: rows)
-                self.refreshQuickLookItems()
+                if self.quickLookBridge.isPanelVisible { self.refreshQuickLookItems() }
             }
         }
 
@@ -765,9 +780,12 @@ extension PostcardCollectionView {
             for row in rows {
                 let dayKey = PostcardDayFormatter.dayKey(from: row.capturedLocal) ?? "unknown"
                 if let lastIdx = daySections.indices.last, daySections[lastIdx].dayKey == dayKey {
+                    let itemIdx = daySections[lastIdx].rows.count
                     daySections[lastIdx].rows.append(row)
+                    mediaIDToIndexPath[row.id] = IndexPath(item: itemIdx, section: lastIdx)
                 } else {
                     let title = PostcardDayFormatter.dayTitle(for: dayKey == "unknown" ? nil : dayKey)
+                    let sectionIdx = daySections.count
                     daySections.append(
                         PostcardDaySection(
                             dayKey: dayKey,
@@ -776,6 +794,7 @@ extension PostcardCollectionView {
                             rows: [row]
                         )
                     )
+                    mediaIDToIndexPath[row.id] = IndexPath(item: 0, section: sectionIdx)
                 }
                 globalIdx += 1
             }
@@ -890,13 +909,19 @@ extension PostcardCollectionView {
                     if self.availabilityCache.count + results.count > Self.maxAvailabilityCacheEntries {
                         self.availabilityCache.removeAll(keepingCapacity: true)
                     }
+                    var changed = false
                     for (path, online) in results {
                         self.checkingAvailabilityPaths.remove(path)
+                        if self.availabilityCache[path] != online {
+                            changed = true
+                        }
                         self.availabilityCache[path] = online
                     }
                     guard self.generation == expectedGen else { return }
-                    self.reconfigureVisibleCells()
-                    self.refreshQuickLookItems()
+                    if changed {
+                        self.reconfigureVisibleCells()
+                        if self.quickLookBridge.isPanelVisible { self.refreshQuickLookItems() }
+                    }
                 }
             }
         }
@@ -1056,17 +1081,24 @@ extension PostcardCollectionView {
         }
 
         private func indexPath(forMediaID mediaID: Int64) -> IndexPath? {
+            if let cached = mediaIDToIndexPath[mediaID] {
+                return cached
+            }
             if parent.groupByDay {
                 for (sectionIdx, section) in daySections.enumerated() {
                     if let itemIdx = section.rows.firstIndex(where: { $0.id == mediaID }) {
-                        return IndexPath(item: itemIdx, section: sectionIdx)
+                        let ip = IndexPath(item: itemIdx, section: sectionIdx)
+                        mediaIDToIndexPath[mediaID] = ip
+                        return ip
                     }
                 }
                 return nil
             }
             for (pageIdx, pageRows) in pages {
                 if let localIdx = pageRows.firstIndex(where: { $0.id == mediaID }) {
-                    return IndexPath(item: pageIdx * pageSize + localIdx, section: 0)
+                    let ip = IndexPath(item: pageIdx * pageSize + localIdx, section: 0)
+                    mediaIDToIndexPath[mediaID] = ip
+                    return ip
                 }
             }
             return nil
@@ -1661,8 +1693,19 @@ final class PostcardGridCell: NSCollectionViewItem {
 
     private var representedMediaID: Int64?
     private var currentPixels = 0
+    private var currentIsOffline = false
+    private var currentMomentSec: Double?
+    private var currentIsFavorite = false
+    private var currentIsHidden = false
+    private var currentIsInferred = false
     private var loadTask: Task<Void, Never>?
     private(set) var currentImage: NSImage?
+
+    private static let byteFormatter: ByteCountFormatter = {
+        let f = ByteCountFormatter()
+        f.countStyle = .file
+        return f
+    }()
 
     override var isSelected: Bool {
         didSet { updateBorderAppearance() }
@@ -1705,6 +1748,11 @@ final class PostcardGridCell: NSCollectionViewItem {
         loadTask = nil
         representedMediaID = nil
         currentPixels = 0
+        currentIsOffline = false
+        currentMomentSec = nil
+        currentIsFavorite = false
+        currentIsHidden = false
+        currentIsInferred = false
         currentImage = nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -1727,11 +1775,13 @@ final class PostcardGridCell: NSCollectionViewItem {
         isOffline: Bool,
         matchedMomentSec: Double? = nil
     ) {
-        loadTask?.cancel()
-        loadTask = nil
-
         guard let row else {
+            loadTask?.cancel()
+            loadTask = nil
             representedMediaID = nil
+            currentPixels = 0
+            currentIsOffline = false
+            currentMomentSec = nil
             currentImage = nil
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -1748,11 +1798,33 @@ final class PostcardGridCell: NSCollectionViewItem {
             return
         }
 
+        let pixels = Self.bucketedPixels(forSide: side, backingScale: backingScale)
+        let showInferred = row.gpsSource == .inferred && !row.locationOverridden
+        // Fast path: skip cancelling tasks, rebuilding tooltips, and touching layers if already displaying this exact state.
+        if representedMediaID == row.id
+            && currentPixels == pixels
+            && currentIsOffline == isOffline
+            && currentMomentSec == matchedMomentSec
+            && currentIsFavorite == row.isFavorite
+            && currentIsHidden == row.isHidden
+            && currentIsInferred == showInferred
+            && (isOffline || currentImage != nil || loadTask != nil) {
+            return
+        }
+
+        loadTask?.cancel()
+        loadTask = nil
+
         representedMediaID = row.id
+        currentPixels = pixels
+        currentIsOffline = isOffline
+        currentMomentSec = matchedMomentSec
+        currentIsFavorite = row.isFavorite
+        currentIsHidden = row.isHidden
+        currentIsInferred = showInferred
         view.alphaValue = isOffline ? 0.85 : 1.0
         view.toolTip = tooltipText(for: row, isOffline: isOffline, matchedMomentSec: matchedMomentSec)
 
-        let showInferred = row.gpsSource == .inferred && !row.locationOverridden
         inferredBadge.isHidden = !showInferred
         favoriteBadge.isHidden = !row.isFavorite
         hiddenBadge.isHidden = !row.isHidden
@@ -1787,8 +1859,6 @@ final class PostcardGridCell: NSCollectionViewItem {
         }
 
         offlineContainer.isHidden = true
-        let pixels = Self.bucketedPixels(forSide: side, backingScale: backingScale)
-        currentPixels = pixels
 
         if let cached = ThumbnailLoader.shared.cachedImage(path: row.path, size: row.size, pixels: pixels) {
             currentImage = cached
@@ -1852,7 +1922,7 @@ final class PostcardGridCell: NSCollectionViewItem {
         if let matchedMomentSec, let momentText = PostcardDayFormatter.durationString(matchedMomentSec) {
             lines.append("Matched moment at \(momentText)")
         }
-        lines.append(row.size.formatted(.byteCount(style: .file)))
+        lines.append(Self.byteFormatter.string(fromByteCount: row.size))
         if isOffline {
             lines.append("Offline: drive not connected")
         }

@@ -121,6 +121,10 @@ private func makeNormalizedEmbedding(_ values: [Float]) -> [Float] {
         let hiddenID = try #require(idByPath[goa + "/hidden_clip.mp4"])
         let offlineID = try #require(idByPath[goa + "/offline_menu.jpg"])
 
+        try store.setAspects([
+            (id: menuID, aspect: 1.75),
+            (id: videoID, aspect: 0.75),
+        ])
         try store.setHidden(mediaID: hiddenID, isHidden: true)
         try store.setOCRText(mediaID: menuID, text: "PALOLEM BEACH SHACK MENU")
         try store.setOCRText(mediaID: offlineID, text: "PALOLEM BEACH SHACK MENU")
@@ -163,6 +167,7 @@ private func makeNormalizedEmbedding(_ values: [Float]) -> [Float] {
             filter: model.makeMediaGridFilter(kind: .photos)
         )
         #expect(ocrResult.rows.map(\.id) == [menuID])
+        #expect(ocrResult.rows.first?.aspect == 1.75)
         #expect(ocrResult.matchedMomentsByID.isEmpty)
 
         let soundResult = await model.searchHybrid(
@@ -183,6 +188,7 @@ private func makeNormalizedEmbedding(_ values: [Float]) -> [Float] {
         #expect(hybridBest.rows.map(\.id) == [videoID, oldCliffID])
         #expect(hybridBest.matchReasonByID[videoID] == .hybrid)
         #expect(hybridBest.matchReasonByID[oldCliffID] == .visual)
+        #expect(hybridBest.rows.first?.aspect == 0.75)
         #expect(hybridBest.matchedMomentsByID[videoID] == [14.0, 84.0])
         #expect(hybridBest.yearOffsets.isEmpty)
 

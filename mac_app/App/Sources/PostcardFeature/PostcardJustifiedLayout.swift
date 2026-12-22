@@ -47,6 +47,8 @@ final class PostcardJustifiedLayout: NSCollectionViewLayout {
 
         func clamp(_ a: CGFloat) -> CGFloat { a > 0 ? min(max(a, 0.5), 3) : 4.0 / 3.0 }
 
+        var rowAspects: [CGFloat] = []
+        rowAspects.reserveCapacity(64)
         var y: CGFloat = 0
         for s in 0..<sectionCount() {
             let n = itemCount(s)
@@ -58,6 +60,7 @@ final class PostcardJustifiedLayout: NSCollectionViewLayout {
             while i < n {
                 var sum: CGFloat = 0
                 var j = i
+                rowAspects.removeAll(keepingCapacity: true)
                 while j < n {
                     let a = clamp(aspect(s, j))
                     let gaps = spacing * CGFloat(j - i)
@@ -65,22 +68,29 @@ final class PostcardJustifiedLayout: NSCollectionViewLayout {
                         // Take the item only if that leaves the row closer to the target height.
                         let hWith = (avail - gaps) / (sum + a)
                         let hWithout = (avail - spacing * CGFloat(j - i - 1)) / sum
-                        if abs(hWith - rowHeight) < abs(hWithout - rowHeight) { sum += a; j += 1 }
+                        if abs(hWith - rowHeight) < abs(hWithout - rowHeight) {
+                            sum += a
+                            rowAspects.append(a)
+                            j += 1
+                        }
                         break
                     }
-                    sum += a; j += 1
+                    sum += a
+                    rowAspects.append(a)
+                    j += 1
                 }
                 let count = j - i
                 let gaps = spacing * CGFloat(count - 1)
                 let natural = sum * rowHeight + gaps
-                let h = (j >= n && natural < avail) ? rowHeight : (avail - gaps) / sum
+                let isShortLastRow = j >= n && natural < avail
+                let h = isShortLastRow ? rowHeight : (avail - gaps) / sum
                 var x = insets.left
-                for k in i..<j {
-                    let w = (j >= n && natural < avail || k < j - 1)
-                        ? (clamp(aspect(s, k)) * h).rounded(.down)
+                for k in 0..<count {
+                    let w = (isShortLastRow || k < count - 1)
+                        ? (rowAspects[k] * h).rounded(.down)
                         : max(0, width - insets.right - x)
-                    sectionFrames[k] = CGRect(x: x, y: y, width: w, height: h)
-                    sectionRowOf[k] = Int32(rows.count)
+                    sectionFrames[i + k] = CGRect(x: x, y: y, width: w, height: h)
+                    sectionRowOf[i + k] = Int32(rows.count)
                     x += w + spacing
                 }
                 rows.append(Row(minY: y, maxY: y + h, section: s, start: i, end: j))

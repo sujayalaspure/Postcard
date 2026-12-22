@@ -47,15 +47,14 @@ public struct FrameSearch: Sendable {
         var scores = [Float](repeating: 0, count: n)
         let chunkCount = (n + chunkSize - 1) / chunkSize
         if chunkCount == 1 {
-            var rows = [Float](repeating: 0, count: n * d)
-            EmbeddingCodec.decode(embeddings.packed, into: &rows, offset: 0, count: n * d)
-            rows.withUnsafeBufferPointer { m in
-                query.withUnsafeBufferPointer { q in
-                    scores.withUnsafeMutableBufferPointer { out in
-                        guard let mPtr = m.baseAddress, let qPtr = q.baseAddress, let outPtr = out.baseAddress else { return }
-                        vDSP_mmul(mPtr, 1, qPtr, 1, outPtr, 1,
-                                  vDSP_Length(n), 1, vDSP_Length(d))
-                    }
+            let rowsPtr = UnsafeMutablePointer<Float>.allocate(capacity: n * d)
+            defer { rowsPtr.deallocate() }
+            EmbeddingCodec.decode(embeddings.packed, into: rowsPtr, offset: 0, count: n * d)
+            query.withUnsafeBufferPointer { q in
+                scores.withUnsafeMutableBufferPointer { out in
+                    guard let qPtr = q.baseAddress, let outPtr = out.baseAddress else { return }
+                    vDSP_mmul(rowsPtr, 1, qPtr, 1, outPtr, 1,
+                              vDSP_Length(n), 1, vDSP_Length(d))
                 }
             }
             return scores
@@ -81,16 +80,14 @@ public struct FrameSearch: Sendable {
                     let firstChunk = workerIdx * chunksPerWorker
                     let endChunk = min(chunkCount, firstChunk + chunksPerWorker)
                     guard firstChunk < endChunk else { return }
-                    var rows = [Float](repeating: 0, count: chunkSize * d)
+                    let rowsPtr = UnsafeMutablePointer<Float>.allocate(capacity: chunkSize * d)
+                    defer { rowsPtr.deallocate() }
                     for chunkIdx in firstChunk..<endChunk {
                         let start = chunkIdx * chunkSize
                         let count = min(chunkSize, n - start)
-                        EmbeddingCodec.decode(packed, into: &rows, offset: start * d, count: count * d)
-                        rows.withUnsafeBufferPointer { m in
-                            guard let mPtr = m.baseAddress else { return }
-                            vDSP_mmul(mPtr, 1, qBox.ptr, 1, outBox.ptr + start, 1,
-                                      vDSP_Length(count), 1, vDSP_Length(d))
-                        }
+                        EmbeddingCodec.decode(packed, into: rowsPtr, offset: start * d, count: count * d)
+                        vDSP_mmul(rowsPtr, 1, qBox.ptr, 1, outBox.ptr + start, 1,
+                                  vDSP_Length(count), 1, vDSP_Length(d))
                     }
                 }
             }
@@ -140,32 +137,23 @@ public struct FrameSearch: Sendable {
                             let firstChunk = workerIdx * chunksPerWorker
                             let endChunk = min(chunkCount, firstChunk + chunksPerWorker)
                             guard firstChunk < endChunk else { return }
-                            var rows = [Float](repeating: 0, count: chunkSize * d)
-                            var singleRow = [Float](repeating: 0, count: d)
+                            let rowsPtr = UnsafeMutablePointer<Float>.allocate(capacity: chunkSize * d)
+                            defer { rowsPtr.deallocate() }
                             for chunkIdx in firstChunk..<endChunk {
                                 let start = chunkIdx * chunkSize
                                 let count = min(chunkSize, candCount - start)
-                                rows.withUnsafeMutableBufferPointer { dst in
-                                    guard let dstPtr = dst.baseAddress else { return }
-                                    for k in 0..<count {
-                                        let frameIdx = indices[start + k]
-                                        EmbeddingCodec.decode(packed, into: &singleRow, offset: frameIdx * d, count: d)
-                                        singleRow.withUnsafeBufferPointer { src in
-                                            guard let srcPtr = src.baseAddress else { return }
-                                            dstPtr.advanced(by: k * d).update(from: srcPtr, count: d)
-                                        }
-                                    }
+                                for k in 0..<count {
+                                    let frameIdx = indices[start + k]
+                                    EmbeddingCodec.decode(packed, into: rowsPtr.advanced(by: k * d), offset: frameIdx * d, count: d)
                                 }
-                                rows.withUnsafeBufferPointer { m in
-                                    guard let mPtr = m.baseAddress else { return }
-                                    vDSP_mmul(mPtr, 1, qBox.ptr, 1, outBox.ptr + start, 1,
-                                              vDSP_Length(count), 1, vDSP_Length(d))
-                                }
+                                vDSP_mmul(rowsPtr, 1, qBox.ptr, 1, outBox.ptr + start, 1,
+                                          vDSP_Length(count), 1, vDSP_Length(d))
                             }
                         }
                     }
                 }
                 var best: [Int64: Int] = [:]        // media id -> candIndices position of its best frame
+                best.reserveCapacity(min(candCount, limit * 4))
                 for (k, frameIdx) in candIndices.enumerated() where candScores[k] >= minScore {
                     let media = embeddings.mediaIDs[frameIdx]
                     if let j = best[media], candScores[j] >= candScores[k] { continue }
@@ -192,6 +180,7 @@ public struct FrameSearch: Sendable {
 
         let scores = scores(for: query)
         var best: [Int64: Int] = [:]           // media id → frame index of its best frame
+        best.reserveCapacity(min(scores.count, limit * 4))
         for i in 0..<scores.count where scores[i] >= minScore {
             if filter.requirePerson && embeddings.people[i] == 0 { continue }
             let media = embeddings.mediaIDs[i]
