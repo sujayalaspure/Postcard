@@ -565,9 +565,9 @@ public struct ClipDetailView: View {
 
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                 Button {
-                    copyToPasteboard(detail)
+                    copyPath(detail)
                 } label: {
-                    Label(didCopyFeedback ? "Copied" : "Copy", systemImage: didCopyFeedback ? "checkmark" : "doc.on.doc")
+                    Label(didCopyFeedback ? "Copied" : "Copy Path", systemImage: didCopyFeedback ? "checkmark" : "doc.on.doc")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
@@ -924,19 +924,9 @@ public struct ClipDetailView: View {
         }
     }
 
-    private func copyToPasteboard(_ detail: PostcardMediaDetail) {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        let fileURL = URL(fileURLWithPath: detail.path)
-        if !isOffline {
-            if detail.kind == .photo, let image = loadedStageImage ?? NSImage(contentsOf: fileURL) {
-                pb.writeObjects([image, fileURL as NSURL])
-            } else {
-                pb.writeObjects([fileURL as NSURL])
-            }
-        } else {
-            pb.setString(detail.path, forType: .string)
-        }
+    private func copyPath(_ detail: PostcardMediaDetail) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(detail.path, forType: .string)
         didCopyFeedback = true
         Task {
             try? await Task.sleep(for: .seconds(1.5))

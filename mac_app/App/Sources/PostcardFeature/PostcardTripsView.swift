@@ -234,9 +234,15 @@ public struct PostcardTripsView: View {
                 zoomRequest = .fitCoordinates(trip.coordinates)
             }
         }
-        .onChange(of: model.mapZoomRequest) { _, coords in
+        // initial: "Show on Map" from the Library sets the request before this view exists.
+        .onChange(of: model.mapZoomRequest, initial: true) { _, coords in
             guard let coords, !coords.isEmpty else { return }
             model.mapZoomRequest = nil
+            if let mediaID = model.mapFocusMediaID {
+                model.mapFocusMediaID = nil
+                selectedDrawerMediaID = mediaID
+                drawerTarget = model.places.first { $0.id == model.selectedPlaceID }.map { .place($0) }
+            }
             zoomRequest = .fitCoordinates(coords)
         }
         .onChange(of: focusedTrip?.id) { _, id in

@@ -144,6 +144,8 @@ public final class AppModel {
     private var folderIndexIsStale = true
     /// Ask the map to zoom to these coordinates (cleared by the map after zooming).
     public var mapZoomRequest: [Coordinate]?
+    /// Item "Show on Map" was used on; the map opens its place and selects it, then clears this.
+    public var mapFocusMediaID: Int64?
     public private(set) var scanState: ScanState?
     public private(set) var namingState: NamingState?
     public internal(set) var isPickingPlaceCovers = false

@@ -202,7 +202,10 @@ private func makeUnitEmbedding(dominantIndex: Int, secondaryIndex: Int? = nil, s
         let moved = await model.setMediaManualLocation(mediaID: row.id, lat: 15.1234, lon: 74.5678)
         #expect(moved?.locationOverridden == true)
         #expect(moved?.effectiveCoordinate == Coordinate(latitude: 15.1234, longitude: 74.5678))
+        model.selectedTripID = "some-trip"
         #expect(model.showOnMap(detail: moved!) == true)
+        #expect(model.selectedTripID == nil)
+        #expect(model.mapFocusMediaID == row.id)
         #expect(model.mapZoomRequest == [Coordinate(latitude: 15.1234, longitude: 74.5678)])
 
         let cleared = await model.clearMediaLocation(mediaID: row.id)

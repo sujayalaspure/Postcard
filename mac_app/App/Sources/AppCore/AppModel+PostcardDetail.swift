@@ -227,15 +227,19 @@ extension AppModel {
         }
     }
 
-    /// Routes to Map mode centered on this item or its place.
+    /// Routes to Map mode centered on this item or its place, without focusing the trip it belongs to.
     @discardableResult
     public func showOnMap(detail: PostcardMediaDetail) -> Bool {
         if let coord = detail.effectiveCoordinate {
             if let id = detail.placeID, let place = places.first(where: { $0.id == id }) {
                 if !filter.matches(month: place.month) { filter = PlaceFilter() }
                 selectedPlaceID = id
+            } else {
+                selectedPlaceID = nil
             }
+            selectedTripID = nil
             showTripsPanel = false
+            mapFocusMediaID = detail.id
             mapZoomRequest = [coord]
             return true
         }
@@ -243,6 +247,8 @@ extension AppModel {
             if !filter.matches(month: place.month) { filter = PlaceFilter() }
             showTripsPanel = false
             selectedPlaceID = id
+            selectedTripID = nil
+            mapFocusMediaID = detail.id
             mapZoomRequest = [Coordinate(latitude: place.latitude, longitude: place.longitude)]
             return true
         }
