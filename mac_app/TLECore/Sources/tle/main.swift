@@ -285,6 +285,9 @@ struct MCPCommand: AsyncParsableCommand {
                 renamePlace: { id, name in try store.renamePlace(id: id, name: name) })
             log("tle mcp: write tools offered (they work only while enabled in the app's Settings).")
         }
-        try await TravelMCPServer(queries: queries, additionalTools: writeTools + visualTools(url: url)).run()
+        try await TravelMCPServer(
+            queries: queries,
+            additionalTools: writeTools + visualTools(url: url) + TravelMCPVLMTools.tools(queries: queries)
+        ).run()
     }
 }
